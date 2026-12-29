@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SOLIDWORKS Setup
+Comment=Install or repair SOLIDWORKS for Makers
+Exec=swlauncher assistant
+Icon=swlauncher
+Terminal=false
+Categories=Graphics;Engineering;
+StartupNotify=true

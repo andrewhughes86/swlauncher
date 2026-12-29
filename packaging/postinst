@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null; then
+    # Older AppArmor versions do not know this kind of profile, and do not need it either.
+    apparmor_parser -r -T -W /etc/apparmor.d/swlauncher 2>/dev/null || true
+fi

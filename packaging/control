@@ -1,0 +1,13 @@
+Package: swlauncher
+Version: @VERSION@
+Architecture: amd64
+Maintainer: swlauncher contributors <noreply@github.com>
+Installed-Size: @SIZE@
+Section: graphics
+Priority: optional
+Depends: libc6 (>= 2.39), libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5), libwebkitgtk-6.0-4, python3, curl, tar, 7zip | p7zip-full, util-linux, xdg-utils
+Recommends: flatpak, mesa-vulkan-drivers
+Suggests: firefox
+Description: Install and run SOLIDWORKS for Makers on Linux
+ A setup assistant and a launcher for SOLIDWORKS for Makers, through UMU and
+ Proton. You need your own subscription. No SOLIDWORKS files are included.

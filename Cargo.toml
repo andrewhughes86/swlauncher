@@ -1,0 +1,27 @@
+[package]
+name = "swlauncher"
+version = "0.2.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Install and run SOLIDWORKS for Makers on Linux through UMU/Proton"
+
+[features]
+default = ["ui"]
+# The setup and launch windows. Without it, only the terminal commands are built.
+ui = ["dep:adw", "dep:gtk", "dep:webkit"]
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"], optional = true }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"], optional = true }
+libc = "0.2"
+regex-lite = "0.1"
+roxmltree = "0.20"
+serde_json = "1"
+sha2 = "0.10"
+webkit = { package = "webkit6", version = "0.6", optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,9 @@
+# Ubuntu 23.10 and later let only programs with a profile create user namespaces. The container
+# around Wine and the sandbox of the built-in browser need them. This allows nothing else extra.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile swlauncher /usr/bin/swlauncher flags=(unconfined) {
+  userns,
+  include if exists <local/swlauncher>
+}

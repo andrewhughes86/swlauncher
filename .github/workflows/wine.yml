@@ -1,0 +1,23 @@
+# Proves that the two Wine files in wine/ can be built from source. Run it by hand.
+name: wine
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 autoconf bison flex
+      - run: wine/build.sh "$RUNNER_TEMP/wine"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wine-dlls
+          path: |
+            ${{ runner.temp }}/wine/wine-build/dlls/ntdll/x86_64-windows/ntdll.dll
+            ${{ runner.temp }}/wine/wine-build/dlls/wininet/x86_64-windows/wininet.dll

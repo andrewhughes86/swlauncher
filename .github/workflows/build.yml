@@ -1,0 +1,63 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Vendor files must never end up in here. Ours are all small.
+      - run: "! git ls-files -z | xargs -0 du -k | awk '$1 > 1200' | grep ."
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev desktop-file-utils
+      - run: rustup show
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --no-default-features -- -D warnings
+      - run: cargo test --locked
+      - run: packaging/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+
+  # A computer that has never seen this program: install the package, then the first steps of setup.
+  clean-install:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/*.deb xvfb
+          swlauncher doctor
+          xvfb-run -a swlauncher setup --until header-guard < /dev/null
+          swlauncher setup --plan
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, clean-install]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "swlauncher $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

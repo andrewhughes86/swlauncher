@@ -1,0 +1,5 @@
+# The Windows target is only used by build.rs, for the two small helpers in win/.
+# They are no_std and link with the rust-lld that ships with Rust, so no Windows SDK is needed.
+[toolchain]
+channel = "stable"
+targets = ["x86_64-pc-windows-msvc"]
