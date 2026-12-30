@@ -112,7 +112,7 @@ your home folder.
 | --- | --- |
 | `src/`, `win/` | The Linux program and its small Windows helpers, in Rust |
 | `mac/` | The Mac app in Swift, and the script it runs |
-| `wine/` | The two patched Wine files for Linux, with their [source and build script](wine/README.md) |
+| `wine/` | The three patched Wine files for Linux, with their [source and build script](wine/README.md) |
 | `packaging/` | The Linux package |
 | [docs/linux-fixes.md](docs/linux-fixes.md) | What had to be fixed on Linux, terminal commands and logs |
 
@@ -134,9 +134,9 @@ GitHub tests every push to `main` on both systems. To release, change the versio
   Wine on Linux. The Linux version is a Rust take on it.
 - [solidworks-maker-mac](https://github.com/lazy-jubei/solidworks-maker-mac) by lazy-jubei does the installation on
   the Mac. SOLIDWORKS Setup downloads a fixed, checked version of it (v0.5.22, LGPL-2.1-or-later) and runs it with Firefox.
-  It adds two patches to Wine: a calmer trackpad, and panels of add-ins that scroll without stripes.
+  It adds three patches to Wine: File > Open works, the trackpad is calmer, and panels of add-ins scroll without stripes.
 - [Wine](https://www.winehq.org), [Proton](https://github.com/ValveSoftware/Proton) and
   [UMU](https://github.com/Open-Wine-Components/umu-launcher) run the Windows programs.
 
-GPL-3.0, see [LICENSE](LICENSE). The two Wine files in `wine/` are LGPL-2.1-or-later. Not affiliated with Dassault
+GPL-3.0, see [LICENSE](LICENSE). The three Wine files in `wine/` are LGPL-2.1-or-later. Not affiliated with Dassault
 Systèmes, Apple, Microsoft or Valve.

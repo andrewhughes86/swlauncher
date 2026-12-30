@@ -1,3 +1,5 @@
+**New in 0.5.2, for Linux and Mac:** File > Open works. Before, SOLIDWORKS said "Invalid parameter." and did not open the file.
+
 **New in 0.5.1:** the windows show their version, and the Mac script lists the installed and the new version.
 
 **New in 0.5.0, for the Mac:** zooming with the trackpad is much calmer, and SOLIDWORKS Setup has a speed setting for it. To update, quit SOLIDWORKS and SOLIDWORKS Setup, paste the Terminal line below, and click **Update**.

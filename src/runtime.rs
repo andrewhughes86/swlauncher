@@ -11,11 +11,12 @@ const WEBVIEW_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124701";
 const MSXML_URL: &str = "https://download.microsoft.com/download/2/7/7/277681BE-4048-4A58-ABBA-259C465B1699/msxml6-KB2957482-enu-amd64.exe";
 const MSXML_SHA: &str = "260cd870851ffc3c6d10b71691f134e20d8d03ac26073bb36951eacb7aa85897";
 
-/// Replacements for two of Proton's files, with the SHA-256 of the originals they were built for.
+/// Replacements for three of Proton's files, with the SHA-256 of the originals they were built for.
 /// See wine/README.md.
-const COMPAT: [(&str, &str, &[u8]); 2] = [
+const COMPAT: [(&str, &str, &[u8]); 3] = [
     ("ntdll.dll", "c4d2e96956434fcd0dd58d5a556e91f4dae27a00b5b1dbc1bb5f6f454c3e9e44", include_bytes!("../wine/ntdll.dll")),
     ("wininet.dll", "01bf670ada9240154dea1bf9db40bee100b94f91ee226ad94baecbfeac690f4f", include_bytes!("../wine/wininet.dll")),
+    ("comdlg32.dll", "e44460cf0733e2f3c30cefac4c06307e4c263191b14621fec4a0c3691c403fec", include_bytes!("../wine/comdlg32.dll")),
 ];
 
 /// (name inside the MSI, folder under C:\windows, installed name, SHA-256)
@@ -138,7 +139,7 @@ pub fn install(paths: &Paths) -> Result<()> {
         fs::remove_file(tar)?;
     }
     if std::env::var_os("SWLAUNCHER_PROTON").is_none() && !compat_installed(&compat_folder(paths)) {
-        println!("Installing the Wine fixes for the 3DEXPERIENCE sign-in...");
+        println!("Installing the Wine fixes for the 3DEXPERIENCE sign-in and for opening files...");
         install_compat(&compat_folder(paths))?;
         // A prefix made with the stock files holds copies of them.
         let system32 = paths.c().join("windows/system32");

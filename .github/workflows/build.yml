@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Vendor files must never end up in here. Ours are all small.
-      - run: "! git ls-files -z | xargs -0 du -k | awk '$1 > 1200' | grep ."
+      - run: "! git ls-files -z | xargs -0 du -k | awk '$1 > 1600' | grep ."
       - run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev desktop-file-utils
@@ -49,16 +49,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: linux
           path: dist
       - run: |
           sudo apt-get update
-          sudo apt-get install -y ./dist/*.deb xvfb
+          sudo apt-get install -y ./dist/*.deb xvfb gcc-mingw-w64-x86-64
           swlauncher doctor
           xvfb-run -a swlauncher setup --until header-guard < /dev/null
           swlauncher setup --plan
+      # Opens a file the way SOLIDWORKS does.
+      - run: |
+          x86_64-w64-mingw32-gcc -O1 -Wall -Werror -o open-test.exe mac/open-test.c -lole32 -luuid -lshell32 -luser32
+          export WINEPREFIX="$HOME/.local/share/swlauncher/prefix/pfx" WINEDEBUG=-all
+          mkdir -p "$WINEPREFIX/drive_c/parts" && touch "$WINEPREFIX/drive_c/parts/OPEN330SL.SLDPRT"
+          xvfb-run -a "$HOME"/.local/share/swlauncher/UMU-Proton-10.0-4/files/bin/wine64 open-test.exe 'C:\parts' OPEN330SL.SLDPRT window | tee out.txt
+          grep '^error=0 opened=1' out.txt
 
   mac-script:
     if: ${{ !inputs.only || inputs.only == 'mac-script' }}

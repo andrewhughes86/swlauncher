@@ -1,4 +1,4 @@
-# Proves that the two Wine files in wine/ can be built from source. Run it by hand.
+# Proves that the three Wine files in wine/ can be built from source. Run it by hand.
 name: wine
 
 on: workflow_dispatch
@@ -21,3 +21,4 @@ jobs:
           path: |
             ${{ runner.temp }}/wine/wine-build/dlls/ntdll/x86_64-windows/ntdll.dll
             ${{ runner.temp }}/wine/wine-build/dlls/wininet/x86_64-windows/wininet.dll
+            ${{ runner.temp }}/wine/wine-build/dlls/comdlg32/x86_64-windows/comdlg32.dll

@@ -1,0 +1,23 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -2178,12 +2178,19 @@
+     }
+ 
+     ctrl_container_reparent(This, This->dlg_hwnd);
++
++    /* Report the first type before the folder. SOLIDWORKS adds a type of its own to the list when the
++     * folder appears, and removes it when the type changes. In the other order it removes the selected
++     * type, fails on its missing text, and never gets the file. */
++    if(This->filterspec_count && This->dlg_type == ITEMDLG_TYPE_OPEN)
++        events_OnTypeChange(This);
++
+     init_explorerbrowser(This);
+     init_toolbar(This, hwnd);
+     update_control_text(This);
+     update_layout(This);
+ 
+-    if(This->filterspec_count)
++    if(This->filterspec_count && This->dlg_type != ITEMDLG_TYPE_OPEN)
+         events_OnTypeChange(This);
+ 
+     if ((hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAME)))
