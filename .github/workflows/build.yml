@@ -1,11 +1,15 @@
+# Tests both versions. On main, a version number that has no release yet is released once the tests pass.
 name: build
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -31,7 +35,7 @@ jobs:
           path: dist/*
 
   # A computer that has never seen this program: install the package, then the first steps of setup.
-  clean-install:
+  linux-install:
     needs: linux
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -47,17 +51,86 @@ jobs:
           xvfb-run -a swlauncher setup --until header-guard < /dev/null
           swlauncher setup --plan
 
+  mac-script:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: /bin/bash mac/test.sh
+
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: /bin/bash mac/build.sh
+      - run: /bin/bash mac/test-app.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-pages
+          path: dist-mac/pages-*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: dist-mac/SOLIDWORKS-Setup-mac.zip
+
+  # The real Wine preparation on a Mac. No runner can sign in to 3DEXPERIENCE, so it ends there.
+  mac-wine:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - run: SWL_MIN_FREE=1 /bin/bash mac/install.sh download
+      # Runners share addresses, and GitHub limits how often one address may look up a release.
+      - run: |
+          for i in $(seq 1 20); do
+            curl -fsS -o /dev/null https://api.github.com/repos/macports/macports-base/releases/latest && break
+            sleep 120
+          done
+      - run: cd ~/SolidWorksMakerMac && /bin/zsh setup.sh < /dev/null
+      - name: Logs
+        if: failure()
+        run: cd ~/SolidWorksMakerMac/logs && for f in *.log; do echo "=== $f"; tail -n 25 "$f"; done
+
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, clean-install]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [linux, linux-install, mac-script, mac]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    outputs:
+      created: ${{ steps.release.outputs.created }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: linux
-          path: dist
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "swlauncher $GITHUB_REF_NAME" --generate-notes
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
+          path: out
+      - id: release
+        run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if gh release view "$tag" > /dev/null 2>&1; then echo "$tag is already released"; exit 0; fi
+          (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          gh release create "$tag" out/* --target "$GITHUB_SHA" --title "swlauncher $tag" --notes-file .github/release-notes.md
+          echo created=true >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # What a Mac user does: the line from the README, then the app opens.
+  published:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - run: |
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/mac/install.sh" -o /tmp/swl.sh
+          SWL_MIN_FREE=1 bash /tmp/swl.sh
+          sleep 8
+          pgrep -fl 'SOLIDWORKS Setup.app/Contents/MacOS/setup'
+          SWL_MIN_FREE=1 bash /tmp/swl.sh | grep 'already open'

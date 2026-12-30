@@ -1,109 +1,133 @@
 # swlauncher
 
-Install and run **SOLIDWORKS for Makers** on Linux, through UMU and a pinned Proton.
+Install and run **SOLIDWORKS for Makers** on **Linux** and on a **Mac**. A setup window takes you through it
+step by step, with notes at the places where people get stuck and a live log. After that, SOLIDWORKS opens
+from its own icon.
 
-This is a Rust take on [SM4L](https://github.com/nomadsgalaxy/SM4L) by Anthony Dragone. SM4L's author
-found the fixes that make SOLIDWORKS run under Wine; this project packages them as one program. You need
-your own Makers licence and the vendor's installer. Neither is included, and nothing here touches
-licensing or sign-in.
+You need your own Makers subscription. No SOLIDWORKS files are included, and nothing here touches licensing or
+reads your password: you sign in on Dassault's own pages. Not affiliated with Dassault Systèmes.
 
-Not affiliated with Dassault Systèmes. Only try this with a subscription you own, and keep copies of
-files that matter: this is young software running a Windows program that was never meant for Linux.
+## Download
 
-## Install
+| Your computer | Download |
+| --- | --- |
+| **Linux:** Ubuntu 24.04, Pop!_OS 24.04, Debian 13 or later | [swlauncher_amd64.deb](https://github.com/andrewhughes86/swlauncher/releases/latest/download/swlauncher_amd64.deb) |
+| **Linux:** other distributions | [swlauncher-linux-x86_64.tar.gz](https://github.com/andrewhughes86/swlauncher/releases/latest/download/swlauncher-linux-x86_64.tar.gz) |
+| **Mac:** Apple Silicon (M1 or later), macOS 15 or later | [One line in Terminal](#mac) |
 
-You need a 64-bit Intel or AMD computer, about 120 GB of free disk space, and preferably 16 GB of memory
-(8 GB works for small parts). Tested on Pop!_OS 24.04 with COSMIC and Intel graphics.
+| | Linux | Mac |
+| --- | --- | --- |
+| Free disk space | 120 GB | 80 GB |
+| Memory | 16 GB; small parts work with 8 GB | 16 GB recommended |
+| Browser | Built in | [Firefox](https://www.mozilla.org/firefox/) |
+| Tested with SOLIDWORKS 2027 (R2027x HF0.8) on | Pop!_OS 24.04 with COSMIC, Intel graphics | MacBook Pro M3, macOS 15.7 |
 
-**Ubuntu 24.04, Pop!_OS 24.04, Debian 13 and later:** download the `.deb` from the
-[Releases](../../releases) page, then
+This is young software running a Windows program on systems it was never made for. Keep copies of files that matter.
 
-```bash
-sudo apt install ./swlauncher_*_amd64.deb
-```
+## Linux
 
-and open **SOLIDWORKS Setup** from the app menu.
-
-**Other distributions:** unpack the `.tar.gz` and run `./swlauncher`. It needs GTK 4.14, libadwaita 1.5,
-WebKitGTK 6.0, Python 3, curl and 7z. Put it somewhere permanent first, because the desktop icon points to it.
-
-The **setup assistant** shows the steps on the left, notes about each step's known traps, your
-3DEXPERIENCE site inside the window for the sign-in and the 27 GB download, and a live log. The line above
-the log says whether something is working right now, and for how long it has been quiet. Every step checks
-whether it is already done, so you can stop and continue at any time.
-
-In the vendor's installer, choose **XWB, 3DEXPERIENCE SOLIDWORKS Professional**: that is what a Makers
-licence covers. Another edition ends in "License error 20".
-
-## Use
-
-Click **SOLIDWORKS** on the desktop or in the app menu. A small window starts the services, signs in and
-opens SOLIDWORKS, and closes itself. No browser and no Open button are involved: it starts the vendor's
-launcher the way the vendor's own desktop shortcut does. If your session has expired, that launcher asks you
-to sign in.
+Download the `.deb`, then in the folder it is in:
 
 ```bash
-swlauncher run         # the same from a terminal
-swlauncher stop        # stops the launcher and everything else in the prefix
+sudo apt install ./swlauncher_amd64.deb
 ```
 
-Everything lives in `~/.local/share/swlauncher` (or `$SWLAUNCHER_HOME`), including your sign-in cookies.
-The log in the windows, and the `setup-*` and `launch-*`
-files in `logs/`, have sign-in details removed. Proton's own logs in `logs/run-*` do not, so don't share those unread.
+Open **SOLIDWORKS Setup** from the app menu and click **Start setup**. You sign in and download the 27 GB
+installer inside that window. Every step checks whether it is already done, so you can stop and continue at any time.
+
+Afterwards, click **SOLIDWORKS** on the desktop or in the app menu.
+
+For the `.tar.gz`, unpack it somewhere permanent and run `./swlauncher`. It needs GTK 4.14, libadwaita 1.5,
+WebKitGTK 6.0, Python 3, curl and 7z.
+
+## Mac
+
+Install Firefox, open **Terminal**, and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/andrewhughes86/swlauncher/main/mac/install.sh -o /tmp/swl.sh && bash /tmp/swl.sh
+```
+
+It downloads **SOLIDWORKS Setup** and opens it. Click **Start** and follow the steps:
+
+1. Sign in with the Firefox window it opens, and download the 3DEXPERIENCE Launcher.
+2. Wait while it prepares Wine (20 to 40 minutes). macOS may ask for your password, to install build tools.
+3. In Firefox, click **Install** next to SOLIDWORKS Design. Leave Dassault's installer open until it says it is finished.
+
+Afterwards, open **SolidWorks** from the Applications folder in your home folder. For the Dock, drag it from
+there: the icon that appears in the Dock while SOLIDWORKS runs cannot start it later.
+
+The app has no paid Apple signature. If you download
+[SOLIDWORKS-Setup-mac.zip](https://github.com/andrewhughes86/swlauncher/releases/latest/download/SOLIDWORKS-Setup-mac.zip)
+in a browser instead, allow it under System Settings > Privacy & Security > **Open Anyway**.
+
+## If something goes wrong
+
+- **"License error 20":** the wrong edition is installed. In Dassault's installer choose **XWB, 3DEXPERIENCE
+  SOLIDWORKS Professional**. That is what a Makers licence covers.
+- **It looks frozen:** the line above the log says whether something is working and how long it has been quiet.
+  "Toolbox Updates" alone can stand still for 5 minutes.
+- **SOLIDWORKS does not open:** restart the computer, click the icon once and give it two minutes. A sign-in
+  window can hide behind other windows.
+- **Anything else:** open an [issue](https://github.com/andrewhughes86/swlauncher/issues). On a Mac, **Make a
+  report** in SOLIDWORKS Setup collects the logs. Reports leave out the names, emails and sign-in details they
+  recognise, but issues are public, so read yours first.
 
 ## Known limits
 
-- **Versions.** R2027x HF0.8 with SOLIDWORKS 2027 is what has been installed and started here. R2026x follows
-  SM4L's findings and is untested in this program.
-- **Not tested:** long sessions, large assemblies, NVIDIA and AMD graphics, and any distribution other than Pop!_OS 24.04.
-- **Docks.** Proton gives all its windows the ID `steam_app_default`. The menu entry claims it, so SOLIDWORKS gets
-  its name and icon. Other programs run through UMU without their own ID will show the same icon.
-- **COSMIC** tiles every popup by default. swlauncher adds a floating rule for Proton windows, unless you
+- **Versions.** R2027x is what has been installed and started. R2026x is untested here.
+- **Not tested:** long sessions, large assemblies, Intel Macs, NVIDIA and AMD graphics, and Linux distributions other than Pop!_OS 24.04.
+- **Mac: future macOS versions.** SOLIDWORKS is made for Intel processors and needs Apple's Rosetta, which Apple is
+  expected to phase out.
+- **Linux: docks.** Proton gives all its windows the ID `steam_app_default`. The menu entry claims it, so other
+  programs run through UMU without their own ID show the SOLIDWORKS icon too.
+- **Linux: COSMIC** tiles every popup by default. swlauncher adds a floating rule for Proton windows, unless you
   already have rules of your own.
-- **No CAD add-in.** SM4L injects a DLL that keeps PropertyManager section headers from disappearing, makes
-  rebuilds about 2.6x faster, and supports the SpaceMouse. That has not been ported.
-- **NVIDIA laptops.** SM4L picks the NVIDIA GPU on hybrid laptops. Here, set
-  `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia` yourself.
-
-## What the fixes are
-
-| Problem | Fix | Where |
-| --- | --- | --- |
-| Installer wrongly demands IE10 | One branch changed in a separate copy of `setup.exe`, after a hash check | `src/patches.rs` |
-| Dictionary compile fails: ntdll lacks `RtlIsNameInExpression` | `swcompat.dll` supplies it and forwards the rest to KERNEL32 | `win/swcompat.rs` |
-| Sign-in needs `LdrpHandleTlsData` and `InternetSetCookieEx2`, which stock Wine lacks | Two patched Wine files, installed after a hash check | `wine/` |
-| CAD MSI cannot unzip Spatial InterOp | Unzipped with CRC checks, then that MSI action is disabled in a copy | `win/cad_msi.rs` |
-| CAD crashes at startup in comctl32 | Null check added to the prefix's copy, after a hash check | `src/patches.rs` |
-| CAD starts but shows no window | Launcher service marked interactive | `src/setup.rs` |
-| Black viewport, missing labels, blank sign-in, 3MF crash | Registry settings and Microsoft's msxml6 | `src/setup.rs` |
-| Website hides the app on Linux | Firefox profile that identifies as Windows, checked before use | `src/browser.rs` |
-
-Originals are kept beside every patched file.
+- **Linux: NVIDIA laptops.** Set `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia` yourself to use the NVIDIA GPU.
+- **Linux: no speed-up add-in.** SM4L also injects a DLL that speeds up rebuilds and supports the SpaceMouse. That has not been ported.
 
 ## Remove
 
-Close SOLIDWORKS, run `swlauncher stop`, copy out any files you saved inside the Windows drive
-(`~/.local/share/swlauncher/prefix/drive_c`), then delete `~/.local/share/swlauncher`, the `SOLIDWORKS` icon on
-your desktop, `~/.local/share/applications/io.github.swlauncher.*` and `~/.config/systemd/user/swlauncher-*`.
-If you installed the package: `sudo apt remove swlauncher`.
+Copy out any files you saved inside the Windows drive first.
 
-## Build from source
+**Linux:** close SOLIDWORKS and run `swlauncher stop`. Delete `~/.local/share/swlauncher`, the SOLIDWORKS icon on
+your desktop, `~/.local/share/applications/io.github.swlauncher.*` and `~/.config/systemd/user/swlauncher-*`. Then
+`sudo apt remove swlauncher`.
+
+**Mac:** close SOLIDWORKS and paste `zsh ~/SolidWorksMakerMac/scripts/uninstall.sh ~/SolidWorksMakerMac` in Terminal.
+It moves SOLIDWORKS and its disk image to the Trash. Then delete **SOLIDWORKS Setup** from the Applications folder in
+your home folder.
+
+## For developers
+
+| Folder | What it is |
+| --- | --- |
+| `src/`, `win/` | The Linux program and its small Windows helpers, in Rust |
+| `mac/` | The Mac app in Swift, and the script it runs |
+| `wine/` | The two patched Wine files for Linux, with their [source and build script](wine/README.md) |
+| `packaging/` | The Linux package |
+| [docs/linux-fixes.md](docs/linux-fixes.md) | What had to be fixed on Linux, terminal commands and logs |
+
+**Linux:**
 
 ```bash
 sudo apt install libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev p7zip-full curl python3
-cargo install --path .
-swlauncher
+cargo test && cargo install --path .
 ```
 
-`cargo` adds the `x86_64-pc-windows-msvc` target from `rust-toolchain.toml`. It is used to build a few small
-Windows helpers. No Windows SDK, clang or system Wine is needed.
+**Mac:** `mac/build.sh` needs Apple's Command Line Tools and writes `dist-mac/`.
 
-Prefer a terminal? `cargo install --path . --no-default-features` builds without the windows, and
-`swlauncher doctor`, `swlauncher setup` and `swlauncher run` do the same work there.
+GitHub tests every push to `main` on both systems. To release, change the version in `Cargo.toml` and
+`mac/install.sh`; the release is made once the tests pass.
 
-`cargo test` runs the tests. They need no vendor files. `packaging/build.sh` makes the release files, and
-[wine/](wine/README.md) has the source and build script of the two patched Wine files.
+## Credits and licence
 
-## Licence
+- [SM4L](https://github.com/nomadsgalaxy/SM4L) by Anthony Dragone found the fixes that make SOLIDWORKS run under
+  Wine on Linux. The Linux version is a Rust take on it.
+- [solidworks-maker-mac](https://github.com/lazy-jubei/solidworks-maker-mac) by lazy-jubei does the installation on
+  the Mac. SOLIDWORKS Setup downloads a fixed, checked version of it (v0.5.22, LGPL-2.1-or-later) and runs it with Firefox.
+- [Wine](https://www.winehq.org), [Proton](https://github.com/ValveSoftware/Proton) and
+  [UMU](https://github.com/Open-Wine-Components/umu-launcher) run the Windows programs.
 
-GPL-3.0, as SM4L is. The two Wine files are LGPL-2.1-or-later. See [LICENSE](LICENSE). Not affiliated with Dassault Systèmes, Microsoft or Valve.
+GPL-3.0, see [LICENSE](LICENSE). The two Wine files in `wine/` are LGPL-2.1-or-later. Not affiliated with Dassault
+Systèmes, Apple, Microsoft or Valve.

@@ -1,0 +1,359 @@
+#!/bin/bash
+# swlauncher for Mac: checks this Mac, downloads a pinned release of
+# https://github.com/lazy-jubei/solidworks-maker-mac (LGPL-2.1-or-later), runs its installer and
+# keeps a log. If something fails it prepares a report with sign-in details removed.
+#
+#   install.sh            download "SOLIDWORKS Setup", the app with the windows, and open it
+#   install.sh engine     what that app runs (see Setup.swift)
+#   install.sh terminal   install without the app, in this Terminal window
+#   install.sh check      only look at this Mac, change nothing
+#   install.sh download   only download and unpack
+#   install.sh report     prepare a report and open the page to paste it into
+#
+# Written for the bash 3.2 that macOS ships.
+set -u
+
+VERSION=0.3.0
+KIT=v0.5.22
+KIT_SHA=8b8923e36c8909c232f9384e4d9b5046b8745ccf7ee1231cee029a08c1197876
+KIT_URL="https://github.com/lazy-jubei/solidworks-maker-mac/releases/download/$KIT/solidworks-maker-mac-$KIT.tar.gz"
+
+ROOT="$HOME/SolidWorksMakerMac"
+MINE="$HOME/Library/Application Support/swlauncher-mac"
+LOG="$MINE/install.log"
+REPORT="$MINE/report.txt"
+APP="$HOME/Applications/SolidWorks.app"
+SETUP="$HOME/Applications/SOLIDWORKS Setup.app"
+RELEASE=https://github.com/andrewhughes86/swlauncher/releases/latest/download
+BUTTON="$HOME/Desktop/Send SOLIDWORKS Report.command"
+VOLUME=/Volumes/SWWine
+FIREFOX=
+for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
+    if [ -z "$FIREFOX" ] && [ -x "$app/Contents/MacOS/firefox" ]; then FIREFOX="$app"; fi
+done
+
+say() { printf '%s\n' "$*"; }
+stop() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
+
+ask() { # ask QUESTION: Return continues, anything else stops
+    [ "${SWL_YES:-0}" = 1 ] && return 0
+    local reply
+    printf '%s ' "$1"
+    read -r reply </dev/tty || return 1
+    [ -z "$reply" ]
+}
+
+free_gb() { df -k "$HOME" | awk 'NR==2 {print int($4 / 1048576)}'; }
+firefox_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$FIREFOX/Contents/Info.plist"; }
+has_rosetta() { arch -x86_64 /usr/bin/true 2>/dev/null; }
+
+check() {
+    [ "$(uname -s)" = Darwin ] || stop 'this script is for macOS. On Linux, use the package from the Releases page.'
+    [ "$(id -u)" != 0 ] || stop 'run this without sudo. It asks for your password when it needs it.'
+    local macos memory free
+    macos="$(sw_vers -productVersion)"
+    memory=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+    free="$(free_gb)"
+    say "Mac:     $(sysctl -n machdep.cpu.brand_string), macOS $macos"
+    say "Memory:  $memory GB"
+    say "Free:    $free GB"
+    if has_rosetta; then say 'Rosetta: installed'; else say 'Rosetta: not installed yet (the installer adds it)'; fi
+    if [ -n "$FIREFOX" ]; then say "Firefox: $(firefox_version)"; else say 'Firefox: not found'; fi
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || say 'Note: this is an Intel Mac. This script has only been checked on Apple Silicon.'
+    [ "${macos%%.*}" -ge 15 ] || stop "macOS 15 or newer is needed for the 3D graphics. This Mac has $macos."
+    [ "$memory" -ge 16 ] || say 'Note: less than 16 GB of memory. Close other programs, and expect only small parts to work.'
+    if [ "$free" -lt "${SWL_MIN_FREE:-80}" ]; then
+        stop "at least 80 GB of free disk space is needed, and this Mac has $free GB."
+    fi
+    [ -n "$FIREFOX" ] || stop 'Firefox is needed. Get it from https://www.mozilla.org/firefox/, drag it into Applications, then run this again.'
+}
+
+download() {
+    if [ -e "$ROOT" ]; then
+        [ -f "$ROOT/.swlauncher" ] || stop "$ROOT already exists and this script did not make it. Move it away first."
+        [ "$(cat "$ROOT/.swlauncher")" = "$KIT" ] || stop "$ROOT holds another version ($(cat "$ROOT/.swlauncher")). Send a report before changing it."
+        return 0
+    fi
+    local work
+    work="$(mktemp -d /private/tmp/swlauncher.XXXXXX)" || stop 'could not make a temporary folder.'
+    say "Downloading solidworks-maker-mac $KIT"
+    if ! curl --proto '=https' -fsSL --retry 3 -o "$work/kit.tar.gz" "$KIT_URL"; then
+        rm -rf "$work"; stop 'the download failed. Check the internet connection and run this again.'
+    fi
+    if ! printf '%s  %s\n' "$KIT_SHA" "$work/kit.tar.gz" | shasum -a 256 -c - >/dev/null 2>&1; then
+        rm -rf "$work"; stop 'the download is not the file that was checked, so it was deleted.'
+    fi
+    if ! tar -xzf "$work/kit.tar.gz" -C "$work" || [ ! -f "$work/solidworks-maker-mac-$KIT/setup.sh" ]; then
+        rm -rf "$work"; stop 'the download could not be unpacked.'
+    fi
+    say "$KIT" > "$work/solidworks-maker-mac-$KIT/.swlauncher"
+    mv "$work/solidworks-maker-mac-$KIT" "$ROOT" || stop "could not create $ROOT."
+    rm -rf "$work"
+}
+
+# The kit downloads a Chrome of its own for the sign-in. Use the installed Firefox instead, in a
+# separate profile that says it is on Windows; otherwise the site does not offer the downloads.
+use_firefox() {
+    sed -i '' 's/Chrome/Firefox/g' "$ROOT/scripts/install-guided.sh" "$ROOT/scripts/tools/installer-ui.zsh" ||
+        stop 'could not switch the installer to Firefox.'
+    # Finishing a half-done install would first update the kit to a release nobody here has checked.
+    sed -i '' 's|^\( *\)SW_INSTALL_DIR="$ROOT" zsh "$ROOT/install.sh" --update$|\1python3 "$ROOT/scripts/tools/configure-shortcut.py" "$shortcut" "$SW_CONFIG_FILE"; "$ROOT/scripts/09-mac-launcher.sh"|' \
+        "$ROOT/scripts/install-guided.sh" || stop 'could not pin the installer.'
+    cat > "$ROOT/scripts/open-dashboard.sh" <<'DASHBOARD' || stop 'could not switch the installer to Firefox.'
+#!/bin/bash
+# Written by swlauncher. Usage: open-dashboard.sh URL. Stopping this script closes the browser.
+set -eu
+app=/Applications/Firefox.app
+[ -x "$app/Contents/MacOS/firefox" ] || app="$HOME/Applications/Firefox.app"
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+major="${version%%.*}"
+# The kit passes one profile for the whole install and deletes it at the end.
+profile="${SW_DASHBOARD_PROFILE:-}"
+own=0
+if [ -z "$profile" ]; then profile="$(mktemp -d /private/tmp/dashboard-profile.XXXXXX)"; own=1; fi
+browser=''
+trap 'if [ -n "$browser" ]; then kill "$browser" 2>/dev/null; wait "$browser" 2>/dev/null; fi; if [ "$own" = 1 ]; then rm -rf "$profile"; fi' EXIT
+trap 'set +e; exit 143' HUP INT TERM
+mkdir -p "$profile"
+cat > "$profile/user.js" <<PREFS
+user_pref("general.useragent.override", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:$major.0) Gecko/20100101 Firefox/$major.0");
+user_pref("general.platform.override", "Win32");
+user_pref("general.oscpu.override", "Windows NT 10.0; Win64; x64");
+user_pref("general.appversion.override", "5.0 (Windows)");
+user_pref("privacy.resistFingerprinting", false);
+user_pref("signon.rememberSignons", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+PREFS
+"$app/Contents/MacOS/firefox" --no-remote --new-instance --profile "$profile" "$1" &
+browser=$!
+wait "$browser"
+DASHBOARD
+    chmod +x "$ROOT/scripts/open-dashboard.sh"
+}
+
+# Keep a copy of this script and put a report button on the desktop.
+keep() {
+    mkdir -p "$MINE" && chmod 700 "$MINE" || stop "could not create $MINE."
+    [ -z "${SWL_REPORTS:-}" ] || say "$SWL_REPORTS" > "$MINE/reports"
+    [ "$0" -ef "$MINE/install.sh" ] || cp "$0" "$MINE/install.sh" || stop 'save this script to a file and run that file.'
+    if [ -d "$HOME/Desktop" ]; then
+        printf '#!/bin/bash\nexec /bin/bash "$HOME/Library/Application Support/swlauncher-mac/install.sh" report\n' > "$BUTTON" &&
+            chmod +x "$BUTTON"
+    fi
+}
+
+# Same rules as src/redact.rs, plus the names of this Mac and its user.
+redact() {
+    # The kit's log is UTF-8; names are compared as bytes, then what is left is reduced to ASCII.
+    SWL_HOME="$HOME" SWL_USER="$(id -un)" SWL_FULL="$(id -F 2>/dev/null)" \
+    SWL_HOST="$(scutil --get LocalHostName 2>/dev/null)" SWL_NAME="$(scutil --get ComputerName 2>/dev/null)" \
+    /usr/bin/perl -pe '
+        s/\e\[[0-9;?]*[A-Za-z]//g; s/\r+\n/\n/; s/.*\r//;
+        s/\Q$ENV{SWL_HOME}\E/~/g;
+        for my $n (@ENV{qw(SWL_NAME SWL_HOST SWL_FULL SWL_USER)}) {
+            s/(?<![A-Za-z0-9])\Q$n\E(?![A-Za-z0-9])/<name>/gi if defined $n && length($n) > 2;
+        }
+        s{(https?://[^/\s"\x27\\?#]+)([/?#][^\s"\x27\\]*)}{
+            my ($h, $r) = ($1, $2); ($h =~ /3ds\.com/ || $r =~ /[?#;]/) ? "$h/..." : "$h$r"}ge;
+        s/\b(TGT|ST|PGT)-[A-Za-z0-9._*-]+/<hidden>/g;
+        s/\b(castgc\w*|cas|jsessionid|serverid|afs|password|ticket|token|username|x3ds_\w+)(\\?"?\s*[=:]\s*)(\\?"?)[^\s"\x27;,\\]+/$1$2<hidden>/gi;
+        s/\b(OI|R)\d{8,}/$1<hidden>/gi;
+        s{[A-Za-z0-9+_-]{40,}={0,2}}{
+            my $t = $&; ($t !~ /\d/ || !grep { length($_) >= 24 } split /[-_]/, $t) ? $t : "<hidden>"}ge;
+        s/[A-Za-z0-9._%+-]+\@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g;
+        s/[^\t\n\x20-\x7e]//g; s/^~~~+/---/;
+        $_ = substr($_, 0, 400) . " [cut]\n" if length($_) > 420;
+    '
+}
+
+section() { # section TITLE BYTES FILE: the end of a file, redacted before it is cut
+    [ -s "$3" ] || return 0
+    printf '\n===== %s\n' "$1"
+    tail -n 3000 "$3" | redact | tail -c "$2"
+}
+
+facts() {
+    say "swlauncher $VERSION, kit $(cat "$ROOT/.swlauncher" 2>/dev/null || echo 'not downloaded'), $(date -u '+%Y-%m-%d %H:%M UTC')"
+    say "$(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.model), macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+    say "memory $(( $(sysctl -n hw.memsize) / 1073741824 )) GB, $(sysctl -n vm.swapusage | sed 's/  */ /g'), free disk $(free_gb) GB"
+    say "firefox: $([ -n "$FIREFOX" ] && firefox_version || echo none)"
+    if has_rosetta; then say 'rosetta yes'; else say 'rosetta no'; fi
+    say "developer tools: $(xcode-select -p 2>&1 | head -n 1)"
+    if [ -x /opt/local/bin/port ]; then say "macports: $(/opt/local/bin/port version 2>&1 | head -n 1)"; else say 'macports: not installed'; fi
+    if [ -d "$VOLUME" ]; then say "disk image: mounted, $(du -sh "$ROOT/swwine.sparsebundle" 2>/dev/null | cut -f1)"; else say 'disk image: not mounted'; fi
+    ls -d "$VOLUME"/prefix-*/drive_c/Program\ Files/Dassault\ Systemes/* 2>/dev/null | sed 's/.*drive_c/installed: C:/'
+    if [ -d "$APP" ]; then say 'mac app: created'; else say 'mac app: not created'; fi
+    say 'running Windows programs:'
+    ps -axo etime=,rss=,command= | grep -E '[A-Za-z]:\\|[w]ineserver' | awk '{print $1, int($2 / 1024) " MB", $3, $4, $5, $6}' | head -n 25
+}
+
+write_report() {
+    mkdir -p "$MINE" && chmod 700 "$MINE"
+    local file
+    {
+        say '~~~text'
+        facts 2>&1 | redact
+        section 'installer' 24000 "$LOG"
+        # GitHub takes 65,536 characters, so the rest shares what is left, newest first.
+        {
+            while IFS= read -r file; do
+                section "${file##*/}" 4000 "$file"
+            done < <(find "$ROOT/logs" "$HOME/Library/Logs/SolidWorksWine" -type f -size +0 -name '*.log' \
+                -exec stat -f '%m %N' {} + 2>/dev/null | sort -rn | cut -d' ' -f2-)
+            # Crash reports carry ids of this Mac.
+            find "$HOME/Library/Logs/DiagnosticReports" -type f -mtime -2 -name '*.ips' 2>/dev/null |
+                grep -iE 'wine|sldworks|solidworks|catstart|swx' | tail -n 4 | while IFS= read -r file; do
+                    printf '\n===== crash %s\n' "${file##*/}" | redact
+                    head -c 60000 "$file" | grep -E '"(procName|procPath|captureTime|exception|termination|asi|type|signal|codes|indicator)"' |
+                        sed -E 's/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/<id>/g' | redact | head -n 25
+                done
+        } | head -c 32000
+        printf '\n~~~\n'
+    } > "$REPORT" 2>/dev/null
+    chmod 600 "$REPORT"
+}
+
+report() {
+    write_report
+    local where
+    where="$(cat "$MINE/reports" 2>/dev/null || echo andrewhughes86/swlauncher)"
+    [ "${SWL_NO_OPEN:-0}" = 1 ] || LC_ALL=en_US.UTF-8 pbcopy < "$REPORT"
+    say ''
+    say 'A report is ready and copied. Names, emails and sign-in details it recognised were taken out.'
+    say "You can read it first: $REPORT"
+    if [ "$where" = andrewhughes86/swlauncher ]; then
+        say 'The page that opens is PUBLIC. Read the report before you post it.'
+    fi
+    say 'In the browser page that opens: click in the big text box, press Command-V, then click Create.'
+    [ "${SWL_NO_OPEN:-0}" = 1 ] && return 0
+    ask 'Press Return to open the page, or type n and Return to stop.' || return 0
+    open "https://github.com/$where/issues/new?title=Mac%20report%20$VERSION"
+}
+
+# Lines for the app: a name and its fields, separated by tabs. "\n" in a field is a new line there.
+emit() {
+    printf '@@sw'
+    printf '\t%s' "$@"
+    printf '\n'
+}
+
+answer() { # waits for the app; its window was closed when nothing comes
+    local reply
+    IFS= read -r reply || exit 130
+    [ "$reply" != '@@quit' ] || exit 130
+}
+
+engine() {
+    exec 2>&1
+    emit stage check 'checking this Mac'
+    check
+    [ ! -d "$APP" ] || stop 'SOLIDWORKS is already installed.'
+
+    emit stage tools "checking Apple's tools"
+    if ! xcode-select -p >/dev/null 2>&1; then
+        xcode-select --install
+        emit wait "Install Apple's Command Line Tools" 'macOS shows a window about the Command Line Tools. Click Install there and accept the terms.\n\nThis continues by itself when they are installed.' 'Waiting for macOS to finish' ''
+        # The window can be closed without installing; Stop is the way out then.
+        until xcode-select -p >/dev/null 2>&1 && xcrun --find clang >/dev/null 2>&1; do sleep 5; done
+    fi
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && ! has_rosetta; then
+        emit message 'Agree and install' 'Install Rosetta' "SOLIDWORKS is made for Intel processors. Apple's Rosetta translates it for this Mac.\n\nInstalling it means you agree to Apple's licence, which is at https://www.apple.com/legal/sla/" '' ''
+        answer
+        emit stage tools 'installing Rosetta'
+        /usr/sbin/softwareupdate --install-rosetta --agree-to-license || stop 'Rosetta could not be installed.'
+        has_rosetta || stop 'Rosetta was installed but does not work yet. Restart the Mac, then try again.'
+    fi
+
+    emit stage download 'downloading the installer'
+    download
+    use_firefox
+    PATH="/usr/bin:/bin:/usr/sbin:/sbin" LANG="${LANG:-en_US.UTF-8}" SW_INSTALLER_UI=app \
+        exec caffeinate -i /bin/zsh "$ROOT/scripts/install-guided.sh"
+}
+
+# Files that curl fetches are not quarantined, so macOS opens the app without a developer signature.
+get_app() {
+    check
+    mkdir -p "$MINE" "$HOME/Applications" && chmod 700 "$MINE" || stop "could not create $MINE."
+    [ -z "${SWL_REPORTS:-}" ] || say "$SWL_REPORTS" > "$MINE/reports"
+    if pgrep -f "$SETUP/Contents/MacOS/" >/dev/null; then open "$SETUP"; say 'SOLIDWORKS Setup is already open.'; return 0; fi
+    local work
+    work="$(mktemp -d "$HOME/Applications/.swlauncher.XXXXXX")" || stop 'could not make a temporary folder.'
+    say 'Downloading SOLIDWORKS Setup'
+    if ! curl --proto '=https' -fsSL --retry 3 -o "$work/SOLIDWORKS-Setup-mac.zip" "$RELEASE/SOLIDWORKS-Setup-mac.zip" ||
+        ! curl --proto '=https' -fsSL --retry 3 -o "$work/SHA256SUMS" "$RELEASE/SHA256SUMS"; then
+        rm -rf "$work"; stop 'the download failed. Check the internet connection and run this again.'
+    fi
+    if ! (cd "$work" && grep " SOLIDWORKS-Setup-mac.zip$" SHA256SUMS > sum && shasum -a 256 -c sum >/dev/null 2>&1 && ditto -xk SOLIDWORKS-Setup-mac.zip . &&
+        codesign --verify --strict 'SOLIDWORKS Setup.app'); then
+        rm -rf "$work"; stop 'the download is damaged. Run this again.'
+    fi
+    rm -rf "$SETUP"
+    mv "$work/SOLIDWORKS Setup.app" "$SETUP" || stop "could not create $SETUP."
+    rm -rf "$work"
+    say 'Opening SOLIDWORKS Setup. From now on you find it in the Applications folder in your home folder.'
+    [ "${SWL_NO_OPEN:-0}" = 1 ] || open "$SETUP"
+}
+
+install() {
+    say 'SOLIDWORKS for Makers on a Mac.'
+    say ''
+    check
+    if [ -d "$APP" ]; then
+        keep
+        say ''
+        say 'SOLIDWORKS is already installed. Open "SolidWorks" from the Applications folder in your home folder.'
+        say 'If it does not work, double-click "Send SOLIDWORKS Report" on the desktop.'
+        return 0
+    fi
+    cat <<'TEXT'
+
+What this does:
+  - puts everything in the folder SolidWorksMakerMac in your home folder
+  - puts a "Send SOLIDWORKS Report" button on your desktop
+  - installs Apple's Command Line Tools, Rosetta and MacPorts if they are missing
+    (this is what your Mac password is for; you type it here and it does not show)
+  - opens a separate Firefox window where you sign in and download the 3DEXPERIENCE Launcher
+  - prepares Wine (20 to 40 minutes), then opens Firefox again: click Install next to SOLIDWORKS Design
+
+If the vendor's installer lets you choose, take XWB, 3DEXPERIENCE SOLIDWORKS Professional.
+Questions appear as small windows. Leave this Terminal window open and the Mac plugged in.
+
+TEXT
+    ask 'Press Return to start, or type n and Return to stop.' || { say 'Nothing was changed.'; return 0; }
+    download
+    use_firefox
+    keep
+    printf '\n##### %s %s\n' "$VERSION" "$(date -u '+%Y-%m-%d %H:%M UTC')" >> "$LOG"
+    chmod 600 "$LOG"
+    # The kit's own window keeps its log in memory only. "dialogs" prints it here, where it is saved.
+    # Control-C stops the kit; this script goes on to the report.
+    trap ':' INT
+    PATH="/usr/bin:/bin:/usr/sbin:/sbin" LANG="${LANG:-en_US.UTF-8}" SW_INSTALLER_UI=dialogs \
+        caffeinate -i /bin/zsh "$ROOT/scripts/install-guided.sh" 2>&1 | tee -ia "$LOG"
+    local result=${PIPESTATUS[0]}
+    trap - INT
+    printf '##### ended with code %s\n' "$result" >> "$LOG"
+    if [ "$result" = 0 ] && [ -d "$APP" ]; then
+        say ''
+        say 'Installed. If SOLIDWORKS does not open or misbehaves, double-click "Send SOLIDWORKS Report" on the desktop.'
+        return 0
+    fi
+    say ''
+    say "The installer stopped (code $result). Running the same command again reuses what is already prepared."
+    report
+    return 1
+}
+
+case "${1:-app}" in
+    app) get_app ;;
+    engine) engine ;;
+    terminal) install ;;
+    check) check ;;
+    download) check; download; say "Unpacked in $ROOT" ;;
+    report) [ "$(uname -s)" = Darwin ] || stop 'this script is for macOS.'; report ;;
+    *) say 'Usage: install.sh [terminal|check|download|report]'; exit 2 ;;
+esac

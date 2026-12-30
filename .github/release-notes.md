@@ -1,0 +1,15 @@
+| Computer | Download |
+| --- | --- |
+| **Linux:** Ubuntu 24.04, Pop!_OS 24.04, Debian 13 or later | `swlauncher_amd64.deb` |
+| **Linux:** other distributions | `swlauncher-linux-x86_64.tar.gz` |
+| **Mac:** Apple Silicon, macOS 15 or later | Use the Terminal line below |
+
+On a Mac, open Terminal and paste this. It downloads **SOLIDWORKS Setup** and opens it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/andrewhughes86/swlauncher/main/mac/install.sh -o /tmp/swl.sh && bash /tmp/swl.sh
+```
+
+`SOLIDWORKS-Setup-mac.zip` holds the same app. If you download it in a browser, macOS blocks it at first, because it has no paid Apple signature: allow it under System Settings > Privacy & Security > Open Anyway.
+
+You need your own SOLIDWORKS for Makers subscription. No SOLIDWORKS files are included. The [README](https://github.com/andrewhughes86/swlauncher#readme) has the steps and the known limits.

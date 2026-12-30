@@ -1,0 +1,64 @@
+#!/bin/bash
+# Runs on a GitHub Mac after build.sh: the real app clicks through every page, with stand-ins for the
+# kit's installer. Pictures of the pages go to dist-mac/pages-*.
+set -eu
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo 'This writes to the home folder. It is only for GitHub runners.'; exit 1; }
+cd "$(dirname "$0")/../dist-mac"
+fail() { echo "FAIL: $*"; exit 1; }
+export SWL_MIN_FREE=1
+kit="$HOME/SolidWorksMakerMac"
+mine="$HOME/Library/Application Support/swlauncher-mac"
+bash ../mac/install.sh download
+real="$kit/scripts/install-guided.sh"
+cp "$real" "$HOME/real-installer"
+
+run() { # run NAME: the app from start to report, at most 90 seconds
+    mkdir -p "pages-$1"
+    SWL_SNAPSHOTS="$PWD/pages-$1" "SOLIDWORKS Setup.app/Contents/MacOS/setup" > "pages-$1/out.txt" 2>&1 & local app=$!
+    for _ in $(seq 1 90); do kill -0 "$app" 2>/dev/null || break; sleep 1; done
+    kill "$app" 2>/dev/null || true
+    cat "pages-$1/out.txt"
+    grep -q 'SNAPSHOTS DONE' "pages-$1/out.txt" || { tail -20 "$mine/install.log"; fail "$1 did not reach the end"; }
+}
+
+# Every message the kit can send, through its own functions.
+cat > "$real" <<'FAKE'
+set -eu
+source "${0:A:h}/env.sh"
+source "${0:A:h}/tools/installer-ui.zsh"
+[[ "$installer_ui" == app ]] || exit 9
+installer_message $'Welcome\nSecond line, with a back\\slash' 'Install'
+installer_stage launcher 'opening Firefox'
+print "address: $(installer_ask_dashboard)"
+mkdir -p ~/Downloads; print x > ~/Downloads/3DEXPERIENCELauncher.msi
+print "file: $(installer_choose_msi)"
+installer_stage wine 'preparing Wine'; installer_notify 'You can leave this running.'; repeat 60 print 'compiling'; print 'newest line'; sleep 4
+installer_stage components 'installing the 3DEXPERIENCE Launcher'; sleep 2
+installer_stage start 'waiting for you in Firefox'
+installer_emit wait 'Install SolidWorks from Firefox' 'Click Install next to SOLIDWORKS Design.' 'Waiting for you to click Install.' browser; sleep 4
+installer_stage solidworks 'installing SolidWorks'
+installer_emit wait 'Installing SolidWorks' 'Click Next on each page.' 'Running setup.exe'
+repeat 5 { installer_notify 'SolidWorks is installed. Close the installer window to continue.'; sleep 1 }
+installer_stage finish 'creating the Mac app'; sleep 2
+[[ -z "${FAKE_FAIL:-}" ]] || { print 'License error 20'; installer_failed "$stage"; exit 5; }
+installer_emit finished 'SolidWorks is opening.'
+FAKE
+run good
+grep -q '^page finished-9' pages-good/out.txt || fail 'a good install did not end as finished'
+grep -q '^address: https://' "$mine/install.log" || fail 'the address did not arrive'
+grep -q '^file: .*/Downloads/3DEXPERIENCELauncher.msi' "$mine/install.log" || fail 'the file did not arrive'
+for page in overview message url msi working waiting report; do grep -q "^page $page" pages-good/out.txt || fail "no $page page"; done
+grep -q 'SolidWorks is installed. Close' "$mine/install.log" && fail 'still tells people to close the installer early'
+[ "$(grep -c 'Leave the installer window open' "$mine/install.log")" = 1 ] || fail 'the advice is missing or repeated'
+FAKE_FAIL=1 run failed
+grep -q '^page failed-8' pages-failed/out.txt || fail 'a failed install did not show as failed'
+grep -q 'License error 20' "$mine/report.txt" || fail 'the reason is not in the report'
+
+# The kit's real installer, up to its first question.
+cp "$HOME/real-installer" "$real"
+rm "$HOME/Downloads/3DEXPERIENCELauncher.msi"
+( printf 'ok\n'; sleep 25 ) | /bin/bash 'SOLIDWORKS Setup.app/Contents/Resources/install.sh' engine > "$HOME/engine.txt" 2>&1 || true
+grep '^@@sw' "$HOME/engine.txt" | cut -c1-160
+grep -q '^@@sw.message.Start' "$HOME/engine.txt" || { tail -20 "$HOME/engine.txt"; fail 'the real installer did not greet'; }
+grep -q '^@@sw.url.https://' "$HOME/engine.txt" || { tail -20 "$HOME/engine.txt"; fail 'the real installer did not reach the sign-in'; }
+echo 'app: all passed'
