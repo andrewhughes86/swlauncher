@@ -6,6 +6,7 @@
 #   install.sh            download "SOLIDWORKS Setup", the app with the windows, and open it
 #   install.sh engine     what that app runs (see Setup.swift)
 #   install.sh terminal   install without the app, in this Terminal window
+#   install.sh update     add newer fixes to an installed SOLIDWORKS
 #   install.sh check      only look at this Mac, change nothing
 #   install.sh download   only download and unpack
 #   install.sh report     prepare a report and open the page to paste it into
@@ -13,7 +14,7 @@
 # Written for the bash 3.2 that macOS ships.
 set -u
 
-VERSION=0.3.0
+VERSION=0.4.0
 KIT=v0.5.22
 KIT_SHA=8b8923e36c8909c232f9384e4d9b5046b8745ccf7ee1231cee029a08c1197876
 KIT_URL="https://github.com/lazy-jubei/solidworks-maker-mac/releases/download/$KIT/solidworks-maker-mac-$KIT.tar.gz"
@@ -27,6 +28,7 @@ SETUP="$HOME/Applications/SOLIDWORKS Setup.app"
 RELEASE=https://github.com/andrewhughes86/swlauncher/releases/latest/download
 BUTTON="$HOME/Desktop/Send SOLIDWORKS Report.command"
 VOLUME=/Volumes/SWWine
+FIXED="$ROOT/.swlauncher-scroll" # made when the scrolling fix is built in; Setup.swift looks for it
 FIREFOX=
 for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
     if [ -z "$FIREFOX" ] && [ -x "$app/Contents/MacOS/firefox" ]; then FIREFOX="$app"; fi
@@ -72,6 +74,7 @@ download() {
     if [ -e "$ROOT" ]; then
         [ -f "$ROOT/.swlauncher" ] || stop "$ROOT already exists and this script did not make it. Move it away first."
         [ "$(cat "$ROOT/.swlauncher")" = "$KIT" ] || stop "$ROOT holds another version ($(cat "$ROOT/.swlauncher")). Send a report before changing it."
+        fix_scrolling
         return 0
     fi
     local work
@@ -89,6 +92,115 @@ download() {
     say "$KIT" > "$work/solidworks-maker-mac-$KIT/.swlauncher"
     mv "$work/solidworks-maker-mac-$KIT" "$ROOT" || stop "could not create $ROOT."
     rm -rf "$work"
+    fix_scrolling
+}
+
+# The kit builds Wine on this Mac. Give it one more patch: without it, the panels of .NET add-ins show
+# stripes while they scroll. The kit has the same fix, but only for the System Options window.
+fix_scrolling() {
+    local build="$ROOT/scripts/build-mac-gdi.sh"
+    cat > "$ROOT/scripts/patches/swlauncher-scroll.patch" <<'PATCH' || stop 'could not add the scrolling fix.'
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -705,6 +705,32 @@ static BOOL begin_solidworks_options_scroll( HWND hwnd )
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE );
+ }
+ 
++/* Panels of .NET add-ins scroll their child windows too, and leave the uncovered strip to
++ * WM_PAINT. That waits behind a trackpad's stream of wheel messages, while unfinished frames
++ * reach the screen as stripes. Paint the strip before showing the new position. */
++static BOOL is_swlauncher_scroll( HWND hwnd )
++{
++    static const WCHAR class_prefix[] = u"WindowsForms10.";
++    const WCHAR *image = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
++    const WCHAR *basename;
++    WCHAR buffer[ARRAY_SIZE(class_prefix)];
++    UNICODE_STRING name = { .Buffer = buffer, .MaximumLength = sizeof(buffer) };
++
++    if (!image) return FALSE;
++    basename = wcsrchr( image, '\\' );
++    if (wcsicmp( basename ? basename + 1 : image, u"sldworks.exe" )) return FALSE;
++    return NtUserGetClassName( hwnd, FALSE, &name ) == ARRAY_SIZE(buffer) - 1 &&
++           !memcmp( buffer, class_prefix, sizeof(buffer) - sizeof(WCHAR) );
++}
++
++static BOOL hold_swlauncher_scroll( HWND hwnd )
++{
++    HWND root = NtUserGetAncestor( hwnd, GA_ROOT ), idle = 0;
++
++    return root && __atomic_compare_exchange_n( &solidworks_options_scroll_root, &idle, root, FALSE,
++                                                __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE );
++}
++
+ void window_surface_flush( struct window_surface *surface )
+ {
+     char color_buf[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+@@ -2255,6 +2281,7 @@ INT WINAPI NtUserScrollWindowEx( HWND hwnd, INT dx, INT dy, const RECT *rect,
+ {
+     BOOL update = update_rect || update_rgn || flags & (SW_INVALIDATE | SW_ERASE);
+     BOOL own_rgn = TRUE, move_caret = FALSE, options_scroll = FALSE;
++    BOOL panel_scroll = FALSE, panel_held = FALSE;
+     HRGN temp_rgn, winupd_rgn = 0;
+     INT retval = NULLREGION;
+     HWND caret_hwnd = NULL;
+@@ -2295,6 +2322,9 @@ INT WINAPI NtUserScrollWindowEx( HWND hwnd, INT dx, INT dy, const RECT *rect,
+ 
+         if (!dx && dy && (flags & SW_SCROLLCHILDREN) && (flags & SW_INVALIDATE))
+             options_scroll = begin_solidworks_options_scroll( hwnd );
++        if (!options_scroll && (flags & SW_SCROLLCHILDREN) && (flags & SW_INVALIDATE) &&
++            (panel_scroll = is_swlauncher_scroll( hwnd )))
++            panel_held = hold_swlauncher_scroll( hwnd );
+ 
+         caret_hwnd = fix_caret( hwnd, &rc, dx, dy, flags, &move_caret, &new_caret_pos );
+         if (caret_hwnd) NtUserHideCaret( caret_hwnd );
+@@ -2399,6 +2429,16 @@ INT WINAPI NtUserScrollWindowEx( HWND hwnd, INT dx, INT dy, const RECT *rect,
+     if (caret_hwnd) NtUserShowCaret( caret_hwnd );
+     if (own_rgn && update_rgn) NtGdiDeleteObjectApp( update_rgn );
+ 
++    if (panel_scroll)
++    {
++        NtUserRedrawWindow( hwnd, NULL, 0, RDW_ALLCHILDREN | RDW_UPDATENOW );
++        if (panel_held)
++        {
++            __atomic_store_n( &solidworks_options_scroll_root, 0, __ATOMIC_RELEASE );
++            flush_window_surfaces( FALSE );
++        }
++    }
++
+     if (options_scroll)
+     {
+         NtUserRedrawWindow( hwnd, NULL, 0, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW );
+PATCH
+    grep -q swlauncher-scroll "$build" && return 0
+    # After the kit's own patches to the same file, and before it compiles.
+    awk -v apply='grep -q is_swlauncher_scroll "$SRC/dlls/win32u/dce.c" || patch -d "$SRC" -p1 -s -N < "$ROOT/scripts/patches/swlauncher-scroll.patch"' \
+        '/^mingw_bin=/ {print apply; found = 1} {print} END {if (!found) exit 1; print "touch \"$ROOT/.swlauncher-scroll\""}' \
+        "$build" > "$build.new" && cat "$build.new" > "$build" && rm "$build.new" || stop 'could not add the scrolling fix.'
+}
+
+# Build the fix into an installed SOLIDWORKS. Only Wine's own files change.
+update() {
+    [ -f "$ROOT/.swlauncher" ] || stop "SOLIDWORKS was not installed by this program, so it cannot be updated by it."
+    if [ -f "$FIXED" ]; then say 'Everything is up to date.'; emit finished 'Everything is up to date.'; return 0; fi
+    if ps -axo comm= | grep -q 'SolidWorksWine/.*/wineserver$'; then
+        stop 'SOLIDWORKS is still running. Save your work and quit it, wait half a minute, then try again.'
+    fi
+    emit stage update 'updating the Windows parts'
+    download
+    # Without the files of the first build, Wine is compiled again, which takes about 15 minutes.
+    if ! PATH="/usr/bin:/bin:/usr/sbin:/sbin" LANG="${LANG:-en_US.UTF-8}" caffeinate -i /bin/zsh -c '
+        set -e
+        cd "$1"
+        scripts/01-storage.sh --existing
+        source scripts/env.sh
+        [[ -f "$SW_BUILD_DIR/obj-wine-$WINE_VERSION/Makefile" ]] || SW_BUILD_ONLY=1 scripts/build-shell32.sh
+        scripts/build-mac-gdi.sh' update "$ROOT" < /dev/null; then
+        tail -n 20 "$ROOT/logs/winemac-gdi-build.log" 2>/dev/null
+        stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
+    fi
+    [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
+    say 'Updated. Panels of add-ins now scroll without stripes.'
+    emit finished 'Updated. Panels of add-ins now scroll without stripes.'
 }
 
 # The kit downloads a Chrome of its own for the sign-in. Use the installed Firefox instead, in a
@@ -186,6 +298,7 @@ facts() {
     if [ -d "$VOLUME" ]; then say "disk image: mounted, $(du -sh "$ROOT/swwine.sparsebundle" 2>/dev/null | cut -f1)"; else say 'disk image: not mounted'; fi
     ls -d "$VOLUME"/prefix-*/drive_c/Program\ Files/Dassault\ Systemes/* 2>/dev/null | sed 's/.*drive_c/installed: C:/'
     if [ -d "$APP" ]; then say 'mac app: created'; else say 'mac app: not created'; fi
+    if [ -f "$FIXED" ]; then say 'scrolling fix: yes'; else say 'scrolling fix: no'; fi
     say 'running Windows programs:'
     ps -axo etime=,rss=,command= | grep -E '[A-Za-z]:\\|[w]ineserver' | awk '{print $1, int($2 / 1024) " MB", $3, $4, $5, $6}' | head -n 25
 }
@@ -248,9 +361,9 @@ answer() { # waits for the app; its window was closed when nothing comes
 
 engine() {
     exec 2>&1
+    if [ -d "$APP" ]; then update; return 0; fi
     emit stage check 'checking this Mac'
     check
-    [ ! -d "$APP" ] || stop 'SOLIDWORKS is already installed.'
 
     emit stage tools "checking Apple's tools"
     if ! xcode-select -p >/dev/null 2>&1; then
@@ -276,10 +389,10 @@ engine() {
 
 # Files that curl fetches are not quarantined, so macOS opens the app without a developer signature.
 get_app() {
-    check
+    [ -d "$APP" ] || check # an installed SOLIDWORKS has used up some of the space that check asks for
     mkdir -p "$MINE" "$HOME/Applications" && chmod 700 "$MINE" || stop "could not create $MINE."
     [ -z "${SWL_REPORTS:-}" ] || say "$SWL_REPORTS" > "$MINE/reports"
-    if pgrep -f "$SETUP/Contents/MacOS/" >/dev/null; then open "$SETUP"; say 'SOLIDWORKS Setup is already open.'; return 0; fi
+    if pgrep -f "$SETUP/Contents/MacOS/" >/dev/null; then open "$SETUP"; say 'SOLIDWORKS Setup is already open. Quit it and run this again to get the newest version.'; return 0; fi
     local work
     work="$(mktemp -d "$HOME/Applications/.swlauncher.XXXXXX")" || stop 'could not make a temporary folder.'
     say 'Downloading SOLIDWORKS Setup'
@@ -301,12 +414,13 @@ get_app() {
 install() {
     say 'SOLIDWORKS for Makers on a Mac.'
     say ''
-    check
+    [ -d "$APP" ] || check
     if [ -d "$APP" ]; then
         keep
         say ''
         say 'SOLIDWORKS is already installed. Open "SolidWorks" from the Applications folder in your home folder.'
         say 'If it does not work, double-click "Send SOLIDWORKS Report" on the desktop.'
+        [ ! -f "$ROOT/.swlauncher" ] || [ -f "$FIXED" ] || say "There is an update: quit SOLIDWORKS, then run  bash \"$MINE/install.sh\" update"
         return 0
     fi
     cat <<'TEXT'
@@ -352,8 +466,9 @@ case "${1:-app}" in
     app) get_app ;;
     engine) engine ;;
     terminal) install ;;
+    update) emit() { :; }; update ;;
     check) check ;;
     download) check; download; say "Unpacked in $ROOT" ;;
     report) [ "$(uname -s)" = Darwin ] || stop 'this script is for macOS.'; report ;;
-    *) say 'Usage: install.sh [terminal|check|download|report]'; exit 2 ;;
+    *) say 'Usage: install.sh [terminal|update|check|download|report]'; exit 2 ;;
 esac

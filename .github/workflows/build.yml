@@ -89,13 +89,15 @@ jobs:
             sleep 120
           done
       - run: cd ~/SolidWorksMakerMac && /bin/zsh setup.sh < /dev/null
+      - run: /bin/zsh mac/test-scroll.sh
+        timeout-minutes: 30
       - name: Logs
         if: failure()
         run: cd ~/SolidWorksMakerMac/logs && for f in *.log; do echo "=== $f"; tail -n 25 "$f"; done
 
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [linux, linux-install, mac-script, mac]
+    needs: [linux, linux-install, mac-script, mac, mac-wine]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

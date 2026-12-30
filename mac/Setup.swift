@@ -7,6 +7,7 @@ import SwiftUI
 
 let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/swlauncher-mac")
 let solidworks = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/SolidWorks.app")
+let kit = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("SolidWorksMakerMac")
 let kitLogs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SolidWorksWine")
 
 // MARK: What each step says
@@ -93,7 +94,14 @@ final class Model: ObservableObject {
     @Published var hints: [String] = []
     @Published var report: String?
     @Published var installed = FileManager.default.fileExists(atPath: solidworks.path)
+    @Published var updating = false
     var lastNews = Date()
+
+    /// install.sh leaves these files: the first when it made the folder, the second when its fixes are built in.
+    var updateReady: Bool {
+        installed && FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher").path)
+            && !FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher-scroll").path)
+    }
 
     private let script = Bundle.main.path(forResource: "install", ofType: "sh") ?? ""
     private var group: pid_t = 0
@@ -122,7 +130,8 @@ final class Model: ObservableObject {
         }
         file = try? FileHandle(forWritingTo: path)
         _ = try? file?.seekToEnd()
-        (step, stage, status, stopped, finishedText, failedStage, hints) = (0, "starting", "", "", "", "", [])
+        updating = installed
+        (step, stage, status, stopped, finishedText, failedStage, hints) = (installed ? -1 : 0, "starting", "", "", "", "", [])
         (page, shown, partial, followed) = (.working, nil, Data(), [:])
         append("##### setup started \(ISO8601DateFormatter().string(from: Date()))")
 
@@ -245,6 +254,7 @@ final class Model: ObservableObject {
         shown = nil
         if code == 0 {
             step = steps.count
+            objectWillChange.send() // updateReady looks at files
             page = .finished(text: finishedText.isEmpty ? "SOLIDWORKS is installed." : finishedText)
         } else if code == 130 || code == 143 {
             (page, step) = (.overview, -1)
@@ -431,6 +441,10 @@ struct ContentView: View {
     @ViewBuilder private var overview: some View {
         heading(model.installed ? "SOLIDWORKS is installed" : "Install SOLIDWORKS for Makers")
         if model.installed {
+            if model.updateReady && !model.running {
+                card("There is an update", "Panels of add-ins no longer show stripes while you scroll. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
+                Button("Update") { model.start() }
+            }
             HStack {
                 primary("Open SOLIDWORKS") { model.openSolidworks() }
                 finderButton
@@ -455,6 +469,9 @@ struct ContentView: View {
             if steps.indices.contains(model.step) {
                 heading(steps[model.step].title)
                 text(steps[model.step].text)
+            } else if model.updating {
+                heading("Updating")
+                text("This takes a few minutes. Leave SOLIDWORKS closed until it is done.")
             }
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text(sentence(model.stage) + "…").font(.headline) }
             if !model.status.isEmpty { text(model.status).foregroundStyle(.secondary) }
@@ -488,11 +505,11 @@ struct ContentView: View {
             }
             HStack { primary("Continue") { model.reply((model.field as NSString).expandingTildeInPath) }.disabled(!model.msiFound); firefoxButton; stopButton }
         case let .failed(reason):
-            Label("Setup stopped", systemImage: "exclamationmark.triangle.fill").font(.title.bold()).foregroundStyle(.red)
+            Label(model.updating ? "Update stopped" : "Setup stopped", systemImage: "exclamationmark.triangle.fill").font(.title.bold()).foregroundStyle(.red)
             text(reason)
             HStack { primary("Try again") { model.start() }; reportButton }
         case let .finished(body):
-            Label("Setup is done", systemImage: "checkmark.seal.fill").font(.title.bold()).foregroundStyle(.green)
+            Label(model.updating ? "Update is done" : "Setup is done", systemImage: "checkmark.seal.fill").font(.title.bold()).foregroundStyle(.green)
             text(body)
             HStack { Button("Open SOLIDWORKS") { model.openSolidworks() }; finderButton; reportButton }
             notes(launchNotes)

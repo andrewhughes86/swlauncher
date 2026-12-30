@@ -1,3 +1,5 @@
+**New in 0.4.0, for the Mac:** panels of .NET add-ins no longer show stripes while you scroll. To update, quit SOLIDWORKS and SOLIDWORKS Setup, paste the Terminal line below, and click **Update**.
+
 | Computer | Download |
 | --- | --- |
 | **Linux:** Ubuntu 24.04, Pop!_OS 24.04, Debian 13 or later | `swlauncher_amd64.deb` |
