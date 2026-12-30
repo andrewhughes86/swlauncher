@@ -5,10 +5,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  # GitHub sometimes hands out one Mac at a time. Then start the Mac jobs one by one.
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run only this job
+        default: ''
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ inputs.only }}
   cancel-in-progress: true
 
 permissions:
@@ -16,6 +21,7 @@ permissions:
 
 jobs:
   linux:
+    if: ${{ !inputs.only || inputs.only == 'linux' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +58,7 @@ jobs:
           swlauncher setup --plan
 
   mac-script:
+    if: ${{ !inputs.only || inputs.only == 'mac-script' }}
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -59,6 +66,7 @@ jobs:
       - run: /bin/bash mac/test.sh
 
   mac:
+    if: ${{ !inputs.only || inputs.only == 'mac' }}
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -77,6 +85,7 @@ jobs:
 
   # The real Wine preparation on a Mac. No runner can sign in to 3DEXPERIENCE, so it ends there.
   mac-wine:
+    if: ${{ !inputs.only || inputs.only == 'mac-wine' }}
     runs-on: macos-15
     timeout-minutes: 150
     steps:
