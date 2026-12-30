@@ -86,3 +86,58 @@ pub fn parse(d: &[u8]) -> Result<Pe> {
     }
     Ok(Pe { machine, imports, sections })
 }
+
+/// The first icon's PNG image. Windows programs store their 256-pixel icon that way.
+pub fn icon_png(d: &[u8]) -> Result<&[u8]> {
+    const ICON: u32 = 3;
+    const GROUP_ICON: u32 = 14;
+    let pe = parse(d)?;
+    let head = u32_at(d, 60)? as usize + 24;
+    let dirs = head + if u16_at(d, head)? == 0x20b { 112 } else { 96 };
+    let base = offset(&pe.sections, u32_at(d, dirs + 16)?)?;
+    // A folder of resources: (id, offset from base; the high bit marks another folder).
+    let entries = |at: usize| -> Result<Vec<(u32, u32)>> {
+        let count = u16_at(d, at + 12)? as usize + u16_at(d, at + 14)? as usize;
+        (0..count).map(|i| Ok((u32_at(d, at + 16 + i * 8)?, u32_at(d, at + 20 + i * 8)?))).collect()
+    };
+    let folder = |entry: u32| base + (entry & 0x7fff_ffff) as usize;
+    let kind = |id: u32| -> Result<Vec<(u32, u32)>> {
+        let (_, at) = entries(base)?.into_iter().find(|e| e.0 == id).context("no icon")?;
+        entries(folder(at))
+    };
+    // Below each name is a folder of languages. Take the first.
+    let data = |entry: u32| -> Result<&[u8]> {
+        let (_, leaf) = *entries(folder(entry))?.first().context("empty resource")?;
+        let at = offset(&pe.sections, u32_at(d, folder(leaf))?)?;
+        d.get(at..at + u32_at(d, folder(leaf) + 4)? as usize).context("truncated resource")
+    };
+    let group = data(kind(GROUP_ICON)?.first().context("no icon")?.1)?;
+    let images = kind(ICON)?;
+    for i in 0..u16_at(group, 4)? as usize {
+        let id = u16_at(group, 6 + i * 14 + 12)? as u32;
+        let image = data(images.iter().find(|e| e.0 == id).context("missing icon image")?.1)?;
+        if image.starts_with(b"\x89PNG\r\n\x1a\n") && u32_at(image, 16)?.swap_bytes() == 256 {
+            return Ok(image);
+        }
+    }
+    bail!("no large icon")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn broken_files_have_no_icon() {
+        assert!(super::icon_png(b"MZ").is_err());
+        assert!(super::icon_png(crate::patches::TRAY).is_err()); // ours, without resources
+    }
+
+    /// Needs an installed SOLIDWORKS: SWL_TEST_CAD=.../sldworks.exe cargo test -- --ignored vendor_icon
+    #[test]
+    #[ignore]
+    fn vendor_icon() {
+        let program = std::fs::read(std::env::var("SWL_TEST_CAD").unwrap()).unwrap();
+        let icon = super::icon_png(&program).unwrap();
+        assert!(icon.len() > 1000 && icon.ends_with(b"IEND\xaeB`\x82"));
+        if let Ok(out) = std::env::var("SWL_TEST_OUT") { std::fs::write(out, icon).unwrap(); }
+    }
+}

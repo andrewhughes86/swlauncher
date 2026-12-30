@@ -1,5 +1,5 @@
 //! Menu entry and systemd user units.
-use crate::paths::{config_home, data_home, write_executable, Paths};
+use crate::{pe, paths::{config_home, data_home, write_executable, Paths}};
 use anyhow::{bail, Result};
 use std::{fs, path::PathBuf, process::Command};
 
@@ -21,26 +21,35 @@ pub const SETUP_ID: &str = "io.github.swlauncher.Setup";
 const WINDOW_CLASS: &str = "steam_app_default";
 const ICON: &str = include_str!("../assets/swlauncher.svg");
 
+/// SOLIDWORKS' own icon, read from the installed program. It is the vendor's, so it is not shipped here.
+fn vendor_icon(paths: &Paths) -> Option<Vec<u8>> {
+    pe::icon_png(&fs::read(paths.cad()).ok()?).ok().map(<[u8]>::to_vec)
+}
+
 /// Every file this program adds to the desktop: menu entries, their icon, and the icon on the
 /// desktop itself.
-fn files(paths: &Paths) -> Result<Vec<(PathBuf, String)>> {
+fn files(paths: &Paths) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     let (me, home) = (me()?, paths.home.display());
     let data = data_home()?;
     // A full path: a stale icon-theme.cache hides new icons that are only named.
     let icon_file = paths.home.join("swlauncher.svg");
     let icon = icon_file.display();
+    let vendor = vendor_icon(paths);
+    let vendor_file = paths.home.join("solidworks.png");
+    let cad_icon = if vendor.is_some() { vendor_file.display() } else { icon_file.display() };
     // `env` keeps a non-default home working from the menu.
     let exec = |command: &str| format!("env \"SWLAUNCHER_HOME={home}\" \"{me}\" {command}");
     let ui = cfg!(feature = "ui");
     let launch = format!("[Desktop Entry]\nType=Application\nName=SOLIDWORKS\nComment=Sign in and start SOLIDWORKS\n\
-        Exec={}\nIcon={icon}\nTerminal={}\nCategories=Graphics;Engineering;\nStartupNotify=true\nStartupWMClass={WINDOW_CLASS}\nActions=stop;\n\n\
-        [Desktop Action stop]\nName=Stop everything\nExec={}\n", exec(if ui { "launch" } else { "run" }), !ui, exec("stop"));
-    let mut files = vec![(icon_file.clone(), ICON.to_owned()),
+        Exec={}\nIcon={cad_icon}\nTerminal={}\nCategories=Graphics;Engineering;\nStartupNotify=true\nStartupWMClass={WINDOW_CLASS}\nActions=stop;\n\n\
+        [Desktop Action stop]\nName=Stop everything\nExec={}\n", exec(if ui { "launch" } else { "run" }), !ui, exec("stop")).into_bytes();
+    let mut files = vec![(icon_file.clone(), ICON.into()),
         (data.join(format!("applications/{LAUNCH_ID}.desktop")), launch.clone())];
+    files.extend(vendor.map(|png| (vendor_file.clone(), png)));
     if ui {
         files.push((data.join(format!("applications/{SETUP_ID}.desktop")), format!("[Desktop Entry]\nType=Application\n\
             Name=SOLIDWORKS Setup\nComment=Install or repair SOLIDWORKS for Makers\nExec={}\nIcon={icon}\nTerminal=false\n\
-            Categories=Graphics;Engineering;\nStartupNotify=true\n", exec("assistant"))));
+            Categories=Graphics;Engineering;\nStartupNotify=true\n", exec("assistant")).into_bytes()));
     }
     if let Some(desktop) = desktop_folder() {
         files.push((desktop.join("SOLIDWORKS.desktop"), launch));
@@ -72,10 +81,10 @@ fn units(paths: &Paths) -> Result<[(&'static str, String); 2]> {
 }
 
 pub fn installed(paths: &Paths) -> bool {
-    let same = |path: PathBuf, want: &str| fs::read_to_string(path).is_ok_and(|t| t == want);
+    let same = |path: PathBuf, want: &[u8]| fs::read(path).is_ok_and(|t| t == want);
     (|| -> Result<bool> {
         let dir = unit_dir()?;
-        Ok(files(paths)?.into_iter().all(|(path, text)| same(path, &text)) && units(paths)?.iter().all(|(n, t)| same(dir.join(n), t)))
+        Ok(files(paths)?.into_iter().all(|(path, text)| same(path, &text)) && units(paths)?.iter().all(|(n, t)| same(dir.join(n), t.as_bytes())))
     })().unwrap_or(false)
 }
 
@@ -83,7 +92,7 @@ pub fn installed(paths: &Paths) -> bool {
 pub fn install(paths: &Paths) -> Result<()> {
     for (path, text) in files(paths)? {
         if path.extension().is_some_and(|e| e == "desktop") {
-            write_executable(&path, text.as_bytes())?; // desktops only trust an executable entry
+            write_executable(&path, &text)?; // desktops only trust an executable entry
         } else {
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, text)?;
