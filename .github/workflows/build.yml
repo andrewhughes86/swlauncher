@@ -89,6 +89,8 @@ jobs:
             sleep 120
           done
       - run: cd ~/SolidWorksMakerMac && /bin/zsh setup.sh < /dev/null
+      - run: /bin/zsh mac/test-trackpad.sh
+        timeout-minutes: 10
       - run: /bin/zsh mac/test-scroll.sh
         timeout-minutes: 30
       - name: Logs

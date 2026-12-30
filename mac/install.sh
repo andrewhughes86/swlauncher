@@ -14,7 +14,7 @@
 # Written for the bash 3.2 that macOS ships.
 set -u
 
-VERSION=0.4.0
+VERSION=0.5.0
 KIT=v0.5.22
 KIT_SHA=8b8923e36c8909c232f9384e4d9b5046b8745ccf7ee1231cee029a08c1197876
 KIT_URL="https://github.com/lazy-jubei/solidworks-maker-mac/releases/download/$KIT/solidworks-maker-mac-$KIT.tar.gz"
@@ -28,7 +28,7 @@ SETUP="$HOME/Applications/SOLIDWORKS Setup.app"
 RELEASE=https://github.com/andrewhughes86/swlauncher/releases/latest/download
 BUTTON="$HOME/Desktop/Send SOLIDWORKS Report.command"
 VOLUME=/Volumes/SWWine
-FIXED="$ROOT/.swlauncher-scroll" # made when the scrolling fix is built in; Setup.swift looks for it
+FIXED="$ROOT/.swlauncher-fixes-2" # made when the fixes below are built in; Setup.swift looks for it
 FIREFOX=
 for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
     if [ -z "$FIREFOX" ] && [ -x "$app/Contents/MacOS/firefox" ]; then FIREFOX="$app"; fi
@@ -74,7 +74,7 @@ download() {
     if [ -e "$ROOT" ]; then
         [ -f "$ROOT/.swlauncher" ] || stop "$ROOT already exists and this script did not make it. Move it away first."
         [ "$(cat "$ROOT/.swlauncher")" = "$KIT" ] || stop "$ROOT holds another version ($(cat "$ROOT/.swlauncher")). Send a report before changing it."
-        fix_scrolling
+        add_fixes
         return 0
     fi
     local work
@@ -92,12 +92,12 @@ download() {
     say "$KIT" > "$work/solidworks-maker-mac-$KIT/.swlauncher"
     mv "$work/solidworks-maker-mac-$KIT" "$ROOT" || stop "could not create $ROOT."
     rm -rf "$work"
-    fix_scrolling
+    add_fixes
 }
 
-# The kit builds Wine on this Mac. Give it one more patch: without it, the panels of .NET add-ins show
+# The kit builds Wine on this Mac. Give it two more patches. Without the first, the panels of .NET add-ins show
 # stripes while they scroll. The kit has the same fix, but only for the System Options window.
-fix_scrolling() {
+add_fixes() {
     local build="$ROOT/scripts/build-mac-gdi.sh"
     cat > "$ROOT/scripts/patches/swlauncher-scroll.patch" <<'PATCH' || stop 'could not add the scrolling fix.'
 --- a/dlls/win32u/dce.c
@@ -171,11 +171,77 @@ fix_scrolling() {
      {
          NtUserRedrawWindow( hwnd, NULL, 0, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW );
 PATCH
-    grep -q swlauncher-scroll "$build" && return 0
-    # After the kit's own patches to the same file, and before it compiles.
-    awk -v apply='grep -q is_swlauncher_scroll "$SRC/dlls/win32u/dce.c" || patch -d "$SRC" -p1 -s -N < "$ROOT/scripts/patches/swlauncher-scroll.patch"' \
-        '/^mingw_bin=/ {print apply; found = 1} {print} END {if (!found) exit 1; print "touch \"$ROOT/.swlauncher-scroll\""}' \
-        "$build" > "$build.new" && cat "$build.new" > "$build" && rm "$build.new" || stop 'could not add the scrolling fix.'
+    # SOLIDWORKS takes a swipe on the trackpad for dozens of wheel clicks. Setup.swift sets the speed.
+    cat > "$ROOT/scripts/patches/swlauncher-trackpad.patch" <<'PATCH' || stop 'could not add the trackpad fix.'
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -1621,6 +1621,35 @@ static NSString* WineLocalizedString(unsigned int stringID)
+         forceNextMouseMoveAbsolute = TRUE;
+     }
+ 
++    /* SOLIDWORKS zooms with the wheel. A swipe on a trackpad is worth dozens of wheel clicks and goes
++       on after the fingers are gone. Turn it into a few whole clicks and leave out the glide. The
++       speed is a percentage in a file, read again for every swipe; 0 leaves the scrolling alone. */
++    static void swlauncher_trackpad(NSEvent* theEvent, double* x, double* y)
++    {
++        static double accumX, accumY, speed = -1;
++        static NSTimeInterval last;
++        NSTimeInterval now = [theEvent timestamp];
++        BOOL paused = now - last > 1;
++
++        last = now;
++        if (speed < 0 || paused || [theEvent phase] == NSEventPhaseBegan)
++        {
++            NSString* path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/swlauncher-mac/trackpad"];
++            NSString* text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
++            speed = text ? MIN(MAX([text intValue], 0), 100) / 100.0 : 0.25;
++        }
++        if (!speed) return;
++        if ([theEvent momentumPhase] != NSEventPhaseNone) *x = *y = 0;
++        if (paused || accumX * *x < 0) accumX = 0;
++        if (paused || accumY * *y < 0) accumY = 0;
++        accumX += *x * speed;
++        accumY += *y * speed;
++        *x = 120 * trunc(accumX / 120);
++        *y = 120 * trunc(accumY / 120);
++        accumX -= *x;
++        accumY -= *y;
++    }
++
+     - (void) handleScrollWheel:(NSEvent*)theEvent
+     {
+         WineWindow* window;
+@@ -1700,6 +1729,9 @@ static NSString* WineLocalizedString(unsigned int stringID)
+                 x *= 6;
+                 y *= 6;
+ 
++                if (continuous && macdrv_solidworks_process)
++                    swlauncher_trackpad(theEvent, &x, &y);
++
+                 if (use_precise_scrolling)
+                 {
+                     event->mouse_scroll.x_scroll = x;
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -124,6 +124,7 @@ extern bool allow_immovable_windows;
+ extern bool use_confinement_cursor_clipping;
+ extern bool cursor_clipping_locks_windows;
+ extern bool use_precise_scrolling;
++extern int macdrv_solidworks_process;
+ extern int gl_surface_mode;
+ extern CFDictionaryRef localized_strings;
+ extern bool retina_enabled;  /* Whether Retina mode is enabled via registry setting. */
+PATCH
+    # After the kit's own patches to the same files, and before it compiles. Lines of older versions go.
+    awk '/swlauncher/ {next}
+        /^mingw_bin=/ {
+            print "grep -q is_swlauncher_scroll \"$SRC/dlls/win32u/dce.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-scroll.patch\""
+            print "grep -q swlauncher_trackpad \"$SRC/dlls/winemac.drv/cocoa_app.m\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-trackpad.patch\""
+            found = 1
+        }
+        {print}
+        END {if (!found) exit 1; print "touch \"$ROOT/.swlauncher-fixes-2\""}' \
+        "$build" > "$build.new" && cat "$build.new" > "$build" && rm "$build.new" || stop 'could not add the fixes.'
 }
 
 # Build the fix into an installed SOLIDWORKS. Only Wine's own files change.
@@ -199,8 +265,8 @@ update() {
         stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
     fi
     [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
-    say 'Updated. Panels of add-ins now scroll without stripes.'
-    emit finished 'Updated. Panels of add-ins now scroll without stripes.'
+    say 'Updated. The trackpad is calmer now, and panels of add-ins scroll without stripes.'
+    emit finished 'Updated. The trackpad is calmer now, and panels of add-ins scroll without stripes.'
 }
 
 # The kit downloads a Chrome of its own for the sign-in. Use the installed Firefox instead, in a
@@ -298,7 +364,7 @@ facts() {
     if [ -d "$VOLUME" ]; then say "disk image: mounted, $(du -sh "$ROOT/swwine.sparsebundle" 2>/dev/null | cut -f1)"; else say 'disk image: not mounted'; fi
     ls -d "$VOLUME"/prefix-*/drive_c/Program\ Files/Dassault\ Systemes/* 2>/dev/null | sed 's/.*drive_c/installed: C:/'
     if [ -d "$APP" ]; then say 'mac app: created'; else say 'mac app: not created'; fi
-    if [ -f "$FIXED" ]; then say 'scrolling fix: yes'; else say 'scrolling fix: no'; fi
+    if [ -f "$FIXED" ]; then say 'fixes: built in'; else say 'fixes: not built in'; fi
     say 'running Windows programs:'
     ps -axo etime=,rss=,command= | grep -E '[A-Za-z]:\\|[w]ineserver' | awk '{print $1, int($2 / 1024) " MB", $3, $4, $5, $6}' | head -n 25
 }

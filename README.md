@@ -57,6 +57,8 @@ It downloads **SOLIDWORKS Setup** and opens it. Click **Start** and follow the s
 Afterwards, open **SolidWorks** from the Applications folder in your home folder. For the Dock, drag it from
 there: the icon that appears in the Dock while SOLIDWORKS runs cannot start it later.
 
+**Trackpad:** SOLIDWORKS Setup has a speed setting for zooming with two fingers. It works while SOLIDWORKS is open.
+
 **To update:** quit SOLIDWORKS and SOLIDWORKS Setup, paste the same line again, and click **Update** if the app offers
 it. SOLIDWORKS is not installed again, and your files and settings stay as they are.
 
@@ -129,7 +131,7 @@ GitHub tests every push to `main` on both systems. To release, change the versio
   Wine on Linux. The Linux version is a Rust take on it.
 - [solidworks-maker-mac](https://github.com/lazy-jubei/solidworks-maker-mac) by lazy-jubei does the installation on
   the Mac. SOLIDWORKS Setup downloads a fixed, checked version of it (v0.5.22, LGPL-2.1-or-later) and runs it with Firefox.
-  It adds one patch to Wine, so that the panels of add-ins scroll without stripes.
+  It adds two patches to Wine: a calmer trackpad, and panels of add-ins that scroll without stripes.
 - [Wine](https://www.winehq.org), [Proton](https://github.com/ValveSoftware/Proton) and
   [UMU](https://github.com/Open-Wine-Components/umu-launcher) run the Windows programs.
 

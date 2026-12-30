@@ -7,6 +7,7 @@ import SwiftUI
 
 let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/swlauncher-mac")
 let solidworks = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/SolidWorks.app")
+let trackpadFile = support.appendingPathComponent("trackpad") // a percentage; the patched Wine reads it for every swipe
 let kit = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("SolidWorksMakerMac")
 let kitLogs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SolidWorksWine")
 
@@ -95,12 +96,18 @@ final class Model: ObservableObject {
     @Published var report: String?
     @Published var installed = FileManager.default.fileExists(atPath: solidworks.path)
     @Published var updating = false
+    @Published var trackpad = (try? String(contentsOf: trackpadFile, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 25 {
+        didSet {
+            try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? Data("\(trackpad)\n".utf8).write(to: trackpadFile, options: .atomic)
+        }
+    }
     var lastNews = Date()
 
     /// install.sh leaves these files: the first when it made the folder, the second when its fixes are built in.
     var updateReady: Bool {
         installed && FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher").path)
-            && !FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher-scroll").path)
+            && !FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher-fixes-2").path)
     }
 
     private let script = Bundle.main.path(forResource: "install", ofType: "sh") ?? ""
@@ -442,7 +449,7 @@ struct ContentView: View {
         heading(model.installed ? "SOLIDWORKS is installed" : "Install SOLIDWORKS for Makers")
         if model.installed {
             if model.updateReady && !model.running {
-                card("There is an update", "Panels of add-ins no longer show stripes while you scroll. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
+                card("There is an update", "Zooming with the trackpad is much calmer, and you can set its speed here. Panels of add-ins no longer show stripes while you scroll. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
                 Button("Update") { model.start() }
             }
             HStack {
@@ -450,6 +457,7 @@ struct ContentView: View {
                 finderButton
                 reportButton
             }
+            if !model.updateReady { trackpad }
             notes(launchNotes)
         } else {
             text("This sets up SOLIDWORKS on your Mac, step by step. You sign in twice in Firefox; most of the rest is waiting.")
@@ -459,6 +467,21 @@ struct ContentView: View {
                 Note(title: "What it changes", body: "It makes a folder SolidWorksMakerMac in your home folder and an app in your Applications folder. If they are missing, it also installs Apple's Command Line Tools, Rosetta and MacPorts."),
                 Note(title: "Time and space", body: "About two hours, and at least 80 GB of free disk space. If you stop, the next try reuses what is already prepared."),
             ])
+        }
+    }
+
+    private var trackpad: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Trackpad zoom", selection: $model.trackpad) {
+                Text("Slowest").tag(6)
+                Text("Slow").tag(12)
+                Text("Normal").tag(25)
+                Text("Fast").tag(50)
+                Text("Unchanged").tag(0)
+            }
+            .pickerStyle(.segmented).frame(maxWidth: 520)
+            text("For scrolling and zooming in SOLIDWORKS with a trackpad or Magic Mouse. It works at once, also while SOLIDWORKS is open. Unchanged is how it was before.")
+                .font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -512,6 +535,7 @@ struct ContentView: View {
             Label(model.updating ? "Update is done" : "Setup is done", systemImage: "checkmark.seal.fill").font(.title.bold()).foregroundStyle(.green)
             text(body)
             HStack { Button("Open SOLIDWORKS") { model.openSolidworks() }; finderButton; reportButton }
+            trackpad
             notes(launchNotes)
         }
     }

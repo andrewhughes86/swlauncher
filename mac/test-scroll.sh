@@ -21,13 +21,15 @@ try() { # try NAME: sets net and other
     (( other > 0 )) || fail 'the test no longer sees the problem'
 }
 
-[[ -f "$ROOT/.swlauncher-scroll" ]] || fail 'no marker after setup'
+[[ -f "$ROOT/.swlauncher-fixes-2" ]] || fail 'no marker after setup'
 try 'new install'
 (( net == 0 )) || fail 'panels still show stripes'
 
-patch -R -d "$SW_BUILD_DIR/src-wine-$WINE_VERSION" -p1 -s < "$ROOT/scripts/patches/swlauncher-scroll.patch"
-sed -i '' '/swlauncher-scroll/d' "$ROOT/scripts/build-mac-gdi.sh"
-rm "$ROOT/.swlauncher-scroll" "$ROOT/scripts/patches/swlauncher-scroll.patch"
+for part in scroll trackpad; do
+    patch -R -d "$SW_BUILD_DIR/src-wine-$WINE_VERSION" -p1 -s < "$ROOT/scripts/patches/swlauncher-$part.patch"
+done
+sed -i '' '/swlauncher/d' "$ROOT/scripts/build-mac-gdi.sh"
+rm "$ROOT/.swlauncher-fixes-2" "$ROOT"/scripts/patches/swlauncher-*.patch
 "$ROOT/scripts/build-mac-gdi.sh"
 try 'without the fix'
 (( net > 0 )) || fail 'the fix is not what makes the difference'

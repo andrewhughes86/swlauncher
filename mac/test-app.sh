@@ -57,17 +57,21 @@ grep -q 'License error 20' "$mine/report.txt" || fail 'the reason is not in the 
 # An installed SOLIDWORKS without the newest fix: the app offers the update.
 cp -R "$kit/scripts" "$HOME/real-scripts"
 for part in 01-storage build-shell32; do printf 'print "%s"\n' "$part" > "$kit/scripts/$part.sh"; done
-printf 'print "building"; sleep 4; touch "%s/.swlauncher-scroll"\n' "$kit" > "$kit/scripts/build-mac-gdi.sh"
+cat > "$kit/scripts/build-mac-gdi.sh" <<FAKE
+ROOT="$kit"; SRC=/nowhere
+grep() { true }
+print building; sleep 4
+mingw_bin=
+FAKE
 mkdir -p "$HOME/Applications/SolidWorks.app"
 sed -i '' '1i\
 #!/bin/zsh
 ' "$kit"/scripts/{01-storage,build-shell32,build-mac-gdi}.sh
-printf '# swlauncher-scroll\n' >> "$kit/scripts/build-mac-gdi.sh"
 run update
 grep -q '^page finished-9' pages-update/out.txt || fail 'the update did not end as finished'
-[ -f "$kit/.swlauncher-scroll" ] || fail 'the update did not run'
+[ -f "$kit/.swlauncher-fixes-2" ] || fail 'the update did not run'
 grep -q 'SOLIDWORKS is already installed' "$mine/install.log" && fail 'the app refused to update'
-rm -r "$HOME/Applications/SolidWorks.app" "$kit/scripts" "$kit/.swlauncher-scroll"
+rm -r "$HOME/Applications/SolidWorks.app" "$kit/scripts" "$kit/.swlauncher-fixes-2"
 mv "$HOME/real-scripts" "$kit/scripts"
 
 # The kit's real installer, up to its first question.
