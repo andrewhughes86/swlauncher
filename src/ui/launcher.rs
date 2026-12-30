@@ -57,7 +57,9 @@ pub fn open(app: &adw::Application, paths: Rc<Paths>) {
     menu.append(Some("Stop everything"), Some("win.stop"));
     menu.append(Some("Setup assistant"), Some("win.setup"));
     menu.append(Some("Open the 3DEXPERIENCE site"), Some("win.site"));
-    let header = adw::HeaderBar::builder().build();
+    let window_title = adw::WindowTitle::new("SOLIDWORKS for Makers", concat!("Version ", env!("CARGO_PKG_VERSION")));
+    let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&window_title));
     header.pack_start(&again);
     header.pack_end(&gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).build());
     let frame = adw::ToolbarView::builder().content(&split).build();

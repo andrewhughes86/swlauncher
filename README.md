@@ -59,6 +59,9 @@ there: the icon that appears in the Dock while SOLIDWORKS runs cannot start it l
 
 **Trackpad:** SOLIDWORKS Setup has a speed setting for zooming with two fingers. It works while SOLIDWORKS is open.
 
+**Versions:** the line above lists the installed and the new version before it changes anything. SOLIDWORKS Setup
+shows its version at the bottom left; on Linux it is in the title bar.
+
 **To update:** quit SOLIDWORKS and SOLIDWORKS Setup, paste the same line again, and click **Update** if the app offers
 it. SOLIDWORKS is not installed again, and your files and settings stay as they are.
 

@@ -7,6 +7,7 @@
 #   install.sh engine     what that app runs (see Setup.swift)
 #   install.sh terminal   install without the app, in this Terminal window
 #   install.sh update     add newer fixes to an installed SOLIDWORKS
+#   install.sh version    list the installed and the new version
 #   install.sh check      only look at this Mac, change nothing
 #   install.sh download   only download and unpack
 #   install.sh report     prepare a report and open the page to paste it into
@@ -14,7 +15,7 @@
 # Written for the bash 3.2 that macOS ships.
 set -u
 
-VERSION=0.5.0
+VERSION=0.5.1
 KIT=v0.5.22
 KIT_SHA=8b8923e36c8909c232f9384e4d9b5046b8745ccf7ee1231cee029a08c1197876
 KIT_URL="https://github.com/lazy-jubei/solidworks-maker-mac/releases/download/$KIT/solidworks-maker-mac-$KIT.tar.gz"
@@ -43,6 +44,30 @@ ask() { # ask QUESTION: Return continues, anything else stops
     printf '%s ' "$1"
     read -r reply </dev/tty || return 1
     [ -z "$reply" ]
+}
+
+plist_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist" 2>/dev/null; }
+
+setup_version() { plist_version "$SETUP" || say 'not installed'; }
+
+# The version whose fixes are built into Wine. The first ones did not write their number down.
+fixes_version() {
+    if [ -s "$FIXED" ]; then cat "$FIXED"
+    elif [ -f "$FIXED" ]; then say 0.5.0
+    elif [ -f "$ROOT/.swlauncher-scroll" ]; then say 0.4.0
+    elif [ -f "$ROOT/.swlauncher" ]; then say 'none'
+    else say 'not installed'; fi
+}
+
+versions() { # versions [NEW]: NEW is the version of the app that was downloaded
+    # The fixes in Wine only change when FIXED gets a new name; until then the installed ones are current.
+    local fixes="$VERSION"
+    [ ! -f "$FIXED" ] || fixes="$(fixes_version)"
+    say ''
+    printf '%-20s %-16s %s\n' '' Installed New \
+        'SOLIDWORKS Setup' "$(setup_version)" "${1:-$VERSION}" \
+        'Fixes for Wine' "$(fixes_version)" "$fixes"
+    say ''
 }
 
 free_gb() { df -k "$HOME" | awk 'NR==2 {print int($4 / 1048576)}'; }
@@ -240,14 +265,21 @@ PATCH
             found = 1
         }
         {print}
-        END {if (!found) exit 1; print "touch \"$ROOT/.swlauncher-fixes-2\""}' \
+        END {if (!found) exit 1; print "print " version " > \"$ROOT/.swlauncher-fixes-2\""}' version="$VERSION" \
         "$build" > "$build.new" && cat "$build.new" > "$build" && rm "$build.new" || stop 'could not add the fixes.'
 }
 
 # Build the fix into an installed SOLIDWORKS. Only Wine's own files change.
 update() {
     [ -f "$ROOT/.swlauncher" ] || stop "SOLIDWORKS was not installed by this program, so it cannot be updated by it."
-    if [ -f "$FIXED" ]; then say 'Everything is up to date.'; emit finished 'Everything is up to date.'; return 0; fi
+    versions
+    if [ -f "$FIXED" ]; then
+        say 'Everything is up to date.'
+        emit finished "Everything is up to date (version $(fixes_version))."
+        return 0
+    fi
+    local before
+    before="$(fixes_version)"
     if ps -axo comm= | grep -q 'SolidWorksWine/.*/wineserver$'; then
         stop 'SOLIDWORKS is still running. Save your work and quit it, wait half a minute, then try again.'
     fi
@@ -265,8 +297,8 @@ update() {
         stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
     fi
     [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
-    say 'Updated. The trackpad is calmer now, and panels of add-ins scroll without stripes.'
-    emit finished 'Updated. The trackpad is calmer now, and panels of add-ins scroll without stripes.'
+    say "Updated the fixes for Wine: $before -> $(fixes_version). The trackpad is calmer now, and panels of add-ins scroll without stripes."
+    emit finished "Updated to version $(fixes_version). The trackpad is calmer now, and panels of add-ins scroll without stripes."
 }
 
 # The kit downloads a Chrome of its own for the sign-in. Use the installed Firefox instead, in a
@@ -364,7 +396,7 @@ facts() {
     if [ -d "$VOLUME" ]; then say "disk image: mounted, $(du -sh "$ROOT/swwine.sparsebundle" 2>/dev/null | cut -f1)"; else say 'disk image: not mounted'; fi
     ls -d "$VOLUME"/prefix-*/drive_c/Program\ Files/Dassault\ Systemes/* 2>/dev/null | sed 's/.*drive_c/installed: C:/'
     if [ -d "$APP" ]; then say 'mac app: created'; else say 'mac app: not created'; fi
-    if [ -f "$FIXED" ]; then say 'fixes: built in'; else say 'fixes: not built in'; fi
+    say "setup app: $(setup_version), fixes for Wine: $(fixes_version)"
     say 'running Windows programs:'
     ps -axo etime=,rss=,command= | grep -E '[A-Za-z]:\\|[w]ineserver' | awk '{print $1, int($2 / 1024) " MB", $3, $4, $5, $6}' | head -n 25
 }
@@ -428,6 +460,7 @@ answer() { # waits for the app; its window was closed when nothing comes
 engine() {
     exec 2>&1
     if [ -d "$APP" ]; then update; return 0; fi
+    say "swlauncher $VERSION, installer $KIT"
     emit stage check 'checking this Mac'
     check
 
@@ -458,7 +491,7 @@ get_app() {
     [ -d "$APP" ] || check # an installed SOLIDWORKS has used up some of the space that check asks for
     mkdir -p "$MINE" "$HOME/Applications" && chmod 700 "$MINE" || stop "could not create $MINE."
     [ -z "${SWL_REPORTS:-}" ] || say "$SWL_REPORTS" > "$MINE/reports"
-    if pgrep -f "$SETUP/Contents/MacOS/" >/dev/null; then open "$SETUP"; say 'SOLIDWORKS Setup is already open. Quit it and run this again to get the newest version.'; return 0; fi
+    if pgrep -f "$SETUP/Contents/MacOS/" >/dev/null; then open "$SETUP"; versions; say 'SOLIDWORKS Setup is already open. Quit it and run this again to get the newest version.'; return 0; fi
     local work
     work="$(mktemp -d "$HOME/Applications/.swlauncher.XXXXXX")" || stop 'could not make a temporary folder.'
     say 'Downloading SOLIDWORKS Setup'
@@ -470,15 +503,26 @@ get_app() {
         codesign --verify --strict 'SOLIDWORKS Setup.app'); then
         rm -rf "$work"; stop 'the download is damaged. Run this again.'
     fi
+    local old new
+    old="$(setup_version)" new="$(plist_version "$work/SOLIDWORKS Setup.app")"
+    versions "$new"
+    # GitHub's "latest" link lags behind a new release for a few minutes.
+    [ "$new" = "$VERSION" ] || say "Version $VERSION is not ready to download yet, so this is $new. Run this again later."
     rm -rf "$SETUP"
     mv "$work/SOLIDWORKS Setup.app" "$SETUP" || stop "could not create $SETUP."
     rm -rf "$work"
+    case "$old" in
+        "$new") say "SOLIDWORKS Setup is up to date ($new)." ;;
+        'not installed') say "Installed SOLIDWORKS Setup $new." ;;
+        *) say "Updated SOLIDWORKS Setup: $old -> $new." ;;
+    esac
+    [ ! -d "$APP" ] || [ ! -f "$ROOT/.swlauncher" ] || [ -f "$FIXED" ] || say 'There are new fixes for Wine too: quit SOLIDWORKS and click Update in the window.'
     say 'Opening SOLIDWORKS Setup. From now on you find it in the Applications folder in your home folder.'
     [ "${SWL_NO_OPEN:-0}" = 1 ] || open "$SETUP"
 }
 
 install() {
-    say 'SOLIDWORKS for Makers on a Mac.'
+    say "SOLIDWORKS for Makers on a Mac. swlauncher $VERSION"
     say ''
     [ -d "$APP" ] || check
     if [ -d "$APP" ]; then
@@ -533,8 +577,9 @@ case "${1:-app}" in
     engine) engine ;;
     terminal) install ;;
     update) emit() { :; }; update ;;
+    version|--version) versions ;;
     check) check ;;
     download) check; download; say "Unpacked in $ROOT" ;;
     report) [ "$(uname -s)" = Darwin ] || stop 'this script is for macOS.'; report ;;
-    *) say 'Usage: install.sh [terminal|update|check|download|report]'; exit 2 ;;
+    *) say 'Usage: install.sh [terminal|update|version|check|download|report]'; exit 2 ;;
 esac

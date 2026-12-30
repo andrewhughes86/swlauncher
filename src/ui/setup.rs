@@ -96,7 +96,9 @@ pub fn open(app: &adw::Application, paths: Rc<Paths>, show_site: bool) {
     let go = gtk::Button::builder().css_classes(["suggested-action"]).build();
     let halt = gtk::Button::builder().label("Stop").tooltip_text("Stop here. You can continue later").visible(false).build();
     let site_button = gtk::ToggleButton::builder().label("3DEXPERIENCE site").tooltip_text("Show your 3DEXPERIENCE site in this window").build();
+    let window_title = adw::WindowTitle::new("SOLIDWORKS Setup", concat!("Version ", env!("CARGO_PKG_VERSION")));
     let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&window_title));
     header.pack_start(&go);
     header.pack_start(&halt);
     header.pack_end(&site_button);

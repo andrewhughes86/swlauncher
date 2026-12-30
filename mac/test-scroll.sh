@@ -39,4 +39,7 @@ SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update
 print "the update took $(( SECONDS - started )) seconds"
 try 'updated'
 (( net == 0 )) || fail 'panels still show stripes after the update'
-SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update | grep 'up to date'
+SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update | tee "$work/again" | grep 'up to date'
+cat "$work/again"
+version="$(sed -n 's/^VERSION=//p' "$here/install.sh")"
+grep -qE "^Fixes for Wine +$version +$version$" "$work/again" || fail 'the versions are not listed'

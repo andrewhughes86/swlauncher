@@ -7,6 +7,7 @@ import SwiftUI
 
 let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/swlauncher-mac")
 let solidworks = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/SolidWorks.app")
+let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
 let trackpadFile = support.appendingPathComponent("trackpad") // a percentage; the patched Wine reads it for every swipe
 let kit = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("SolidWorksMakerMac")
 let kitLogs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SolidWorksWine")
@@ -103,6 +104,13 @@ final class Model: ObservableObject {
         }
     }
     var lastNews = Date()
+
+    /// The version whose fixes are built into Wine; the same rules as fixes_version in install.sh.
+    var fixesVersion: String {
+        func file(_ name: String) -> String? { try? String(contentsOf: kit.appendingPathComponent(name), encoding: .utf8) }
+        if let text = file(".swlauncher-fixes-2")?.trimmingCharacters(in: .whitespacesAndNewlines) { return text.isEmpty ? "0.5.0" : text }
+        return file(".swlauncher-scroll") != nil ? "0.4.0" : "none"
+    }
 
     /// install.sh leaves these files: the first when it made the folder, the second when its fixes are built in.
     var updateReady: Bool {
@@ -394,6 +402,14 @@ struct ContentView: View {
             }
         }
         .padding(12)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottomLeading) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("SOLIDWORKS Setup \(version)")
+                if model.installed { Text("Fixes for Wine: \(model.fixesVersion)") }
+            }
+            .font(.caption).foregroundStyle(.secondary).padding(16).textSelection(.enabled)
+        }
     }
 
     private func entry(_ title: String, _ time: String, selected: Bool, @ViewBuilder icon: () -> some View, action: @escaping () -> Void) -> some View {
@@ -449,7 +465,7 @@ struct ContentView: View {
         heading(model.installed ? "SOLIDWORKS is installed" : "Install SOLIDWORKS for Makers")
         if model.installed {
             if model.updateReady && !model.running {
-                card("There is an update", "Zooming with the trackpad is much calmer, and you can set its speed here. Panels of add-ins no longer show stripes while you scroll. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
+                card("There is an update for Wine: \(model.fixesVersion) \u{2192} \(version)", "Zooming with the trackpad is much calmer, and you can set its speed here. Panels of add-ins no longer show stripes while you scroll. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
                 Button("Update") { model.start() }
             }
             HStack {

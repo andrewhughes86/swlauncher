@@ -70,6 +70,9 @@ sed -i '' '1i\
 run update
 grep -q '^page finished-9' pages-update/out.txt || fail 'the update did not end as finished'
 [ -f "$kit/.swlauncher-fixes-2" ] || fail 'the update did not run'
+version="$(sed -n 's/^VERSION=//p' ../mac/install.sh)"
+[ "$(cat "$kit/.swlauncher-fixes-2")" = "$version" ] || fail 'the update did not write down its version'
+grep -qE "^Fixes for Wine +none +$version\$" "$mine/install.log" || fail 'the versions are not listed'
 grep -q 'SOLIDWORKS is already installed' "$mine/install.log" && fail 'the app refused to update'
 rm -r "$HOME/Applications/SolidWorks.app" "$kit/scripts" "$kit/.swlauncher-fixes-2"
 mv "$HOME/real-scripts" "$kit/scripts"
