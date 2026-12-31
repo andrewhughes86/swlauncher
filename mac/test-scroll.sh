@@ -45,7 +45,7 @@ network() { # network NAME: sets adapters and empty
     [[ "$line" =~ '^adapters=([0-9]+) empty=([0-9]+)$' ]] || fail 'the network test did not run'
     adapters=$match[1] empty=$match[2]
 }
-windows() { # windows NAME: sets walk, wrong and lookup
+windows() { # windows NAME: sets walk, wrong, lookup and message
     wine "$work/windows/sldworks.exe" > "$work/out" 2> "$work/err" & local app=$!
     for _ in {1..120}; do kill -0 $app 2>/dev/null || break; sleep 1; done
     kill $app 2>/dev/null || true
@@ -55,8 +55,19 @@ windows() { # windows NAME: sets walk, wrong and lookup
     [[ "$line" =~ '^walk=([0-9]+) wrong=([0-9]+) network=([0-9]+)$' ]] || fail 'the windows test did not run'
     walk=$match[1] wrong=$match[2] lookup=$match[3]
     (( wrong == 0 )) || fail 'wrong neighbours'
+    # Messages to a window whose thread has hooks: hook-test.c.
+    wine "$work/hooks/sldworks.exe" > "$work/out" 2> "$work/err" & app=$!
+    for _ in {1..120}; do kill -0 $app 2>/dev/null || break; sleep 1; done
+    kill $app 2>/dev/null || true
+    wineserver -k || true; wineserver -w
+    line="$(tr -d '\r' < "$work/out")"
+    print "$1, hooks: $line"; tr -d '\r' < "$work/err" | grep -v ':fixme:' | tail -15 | sed 's/^/    /'
+    [[ "$line" =~ '^message=([0-9]+) wrong=([0-9]+)$' ]] || fail 'the hooks test did not run'
+    message=$match[1] wrong=$match[2]
+    (( wrong == 0 )) || fail 'wrong hooks'
 }
-mkdir "$work/windows"
+mkdir "$work/windows" "$work/hooks"
+"$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/hooks/sldworks.exe" "$here/hook-test.c" -luser32
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/windows/sldworks.exe" "$here/window-test.c" -lole32 -luser32
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/network-test.exe" "$here/network-test.c" -lole32 -loleaut32 -lwbemuuid
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/open-test.exe" "$here/open-test.c" -lole32 -luuid -lshell32 -luser32
@@ -92,7 +103,7 @@ fi
 if wants scroll; then try 'without the fix'; (( net > 0 )) || fail 'the fix is not what makes the difference'; fi
 if wants open; then open_file 'without the fix' 'error=1'; fi
 if wants network; then network 'without the fix'; (( empty > 0 )) || fail 'the test no longer sees the endless loop'; fi
-if wants windows; then windows 'without the fix'; slow_walk=$walk slow_lookup=$lookup; fi
+if wants windows; then windows 'without the fix'; slow_walk=$walk slow_lookup=$lookup slow_message=$message; fi
 
 started=$SECONDS
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update
@@ -100,6 +111,7 @@ print "the update took $(( SECONDS - started )) seconds"
 with_fixes 'updated'
 if wants windows; then
     (( walk * 2 < slow_walk )) || fail 'walking through the windows is not quicker'
+    (( message < slow_message )) || fail 'messages with hooks are not quicker'
     (( lookup * 2 < slow_lookup )) || fail 'asking for the network is not quicker'
 fi
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update | tee "$work/again" | grep 'up to date'
