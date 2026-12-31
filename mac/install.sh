@@ -304,6 +304,282 @@ PATCH
 PATCH
     # Turning a part: SOLIDWORKS asks for the neighbours of every window, and for the network, at each picture.
     cat > "$ROOT/scripts/patches/swlauncher-windows.patch" <<'PATCH' || stop 'could not add the fix for the window lookups.'
+--- a/dlls/win32u/hook.c
++++ b/dlls/win32u/hook.c
+@@ -58,6 +58,8 @@
+     return hook_names[id - WH_MINHOOK];
+ }
+ 
++static LONG swlauncher_hook_changes;
++
+ BOOL is_hooked( INT id )
+ {
+     struct object_lock lock = OBJECT_LOCK_INIT;
+@@ -136,6 +138,7 @@
+         }
+     }
+     SERVER_END_REQ;
++    InterlockedIncrement( &swlauncher_hook_changes );
+ 
+     TRACE( "%s %p %x -> %p\n", debugstr_hook_id(id), proc, tid, handle );
+     return handle;
+@@ -155,6 +158,7 @@
+         status = wine_server_call_err( req );
+     }
+     SERVER_END_REQ;
++    InterlockedIncrement( &swlauncher_hook_changes );
+     if (status == STATUS_INVALID_HANDLE) RtlSetLastWin32Error( ERROR_INVALID_HOOK_HANDLE );
+     return !status;
+ }
+@@ -176,6 +180,7 @@
+         status = wine_server_call_err( req );
+     }
+     SERVER_END_REQ;
++    InterlockedIncrement( &swlauncher_hook_changes );
+     if (status == STATUS_INVALID_HANDLE) RtlSetLastWin32Error( ERROR_INVALID_HOOK_HANDLE );
+     return !status;
+ }
+@@ -356,6 +361,217 @@
+     return ret;
+ }
+ 
++/* SOLIDWORKS has hooks that see every message that a window receives. Each message then takes three or more
++ * questions to the server: for the first hook, for each next one, and to say that it is done. Remember the
++ * chain of each thread. It is good until this process changes a hook, the number of hooks changes, or
++ * 100 ms have passed. */
++#define SWLAUNCHER_CHAIN_TIME 100
++
++struct swlauncher_chain
++{
++    BOOL  valid;
++    LONG  changes;
++    int   hooks;                /* the server's count */
++    DWORD time;
++    unsigned int count;
++    struct
++    {
++        HHOOK handle;
++        void *proc;
++        BOOL  unicode;
++        WCHAR module[MAX_PATH];
++    } hook[6];
++};
++
++static struct swlauncher_thread
++{
++    LONG tid;
++    struct swlauncher_chain chains[2];  /* WH_CALLWNDPROC, WH_CALLWNDPROCRET */
++} swlauncher_threads[16];
++
++/* the slot of this thread; only the thread itself uses it */
++static struct swlauncher_thread *get_swlauncher_thread(void)
++{
++    LONG tid = GetCurrentThreadId();
++    unsigned int i;
++
++    if (!is_swlauncher_tree_process()) return NULL;
++    for (i = 0; i < ARRAY_SIZE(swlauncher_threads); i++)
++        if (ReadNoFence( &swlauncher_threads[i].tid ) == tid) return &swlauncher_threads[i];
++    for (i = 0; i < ARRAY_SIZE(swlauncher_threads); i++)
++        if (!InterlockedCompareExchange( &swlauncher_threads[i].tid, tid, 0 )) return &swlauncher_threads[i];
++    return NULL;
++}
++
++static int get_hooks_count( INT id )
++{
++    struct object_lock lock = OBJECT_LOCK_INIT;
++    const queue_shm_t *queue_shm;
++    int ret = -1;
++    UINT status;
++
++    while ((status = get_shared_queue( &lock, &queue_shm )) == STATUS_PENDING)
++        ret = queue_shm->hooks_count[id - WH_MINHOOK];
++    return status ? -1 : ret;
++}
++
++static BOOL is_swlauncher_chain_valid( const struct swlauncher_chain *chain, INT id )
++{
++    return chain->valid && chain->changes == ReadAcquire( &swlauncher_hook_changes ) &&
++           NtGetTickCount() - chain->time < SWLAUNCHER_CHAIN_TIME && chain->hooks == get_hooks_count( id );
++}
++
++static void read_swlauncher_chain( struct swlauncher_chain *chain, INT id )
++{
++    HHOOK handle = 0;
++    BOOL ok, first = TRUE;
++
++    chain->valid = FALSE;
++    chain->changes = ReadAcquire( &swlauncher_hook_changes );
++    chain->hooks = get_hooks_count( id );
++    chain->time = NtGetTickCount();
++    chain->count = 0;
++    if (chain->hooks <= 0) return;
++
++    for (;;)
++    {
++        WCHAR module[MAX_PATH];
++        void *proc = NULL;
++        HHOOK next = 0;
++        BOOL unicode = FALSE;
++        DWORD tid = 0;
++
++        if (first)
++        {
++            SERVER_START_REQ( start_hook_chain )
++            {
++                req->id = id;
++                req->event = EVENT_MIN;
++                wine_server_set_reply( req, module, sizeof(module) - sizeof(WCHAR) );
++                if ((ok = !wine_server_call( req )))
++                {
++                    module[wine_server_reply_size(req) / sizeof(WCHAR)] = 0;
++                    next    = wine_server_ptr_handle( reply->handle );
++                    tid     = reply->tid;
++                    proc    = wine_server_get_ptr( reply->proc );
++                    unicode = reply->unicode;
++                }
++            }
++            SERVER_END_REQ;
++            if (!ok || !next) return;
++            first = FALSE;
++        }
++        else
++        {
++            SERVER_START_REQ( get_hook_info )
++            {
++                req->handle = wine_server_user_handle( handle );
++                req->get_next = 1;
++                req->event = EVENT_MIN;
++                wine_server_set_reply( req, module, sizeof(module) - sizeof(WCHAR) );
++                if ((ok = !wine_server_call( req )))
++                {
++                    module[wine_server_reply_size(req) / sizeof(WCHAR)] = 0;
++                    next    = wine_server_ptr_handle( reply->handle );
++                    tid     = reply->tid;
++                    proc    = wine_server_get_ptr( reply->proc );
++                    unicode = reply->unicode;
++                }
++            }
++            SERVER_END_REQ;
++            if (!ok || !next) break;
++        }
++        if (tid || !proc || chain->count == ARRAY_SIZE(chain->hook))
++        {
++            ok = FALSE;
++            break;
++        }
++        chain->hook[chain->count].handle  = handle = next;
++        chain->hook[chain->count].proc    = proc;
++        chain->hook[chain->count].unicode = unicode;
++        wcscpy( chain->hook[chain->count].module, module );
++        chain->count++;
++    }
++
++    SERVER_START_REQ( finish_hook_chain )
++    {
++        req->id = id;
++        wine_server_call( req );
++    }
++    SERVER_END_REQ;
++
++    chain->valid = ok && chain->changes == ReadAcquire( &swlauncher_hook_changes ) &&
++                   chain->hooks == get_hooks_count( id );
++}
++
++static void use_swlauncher_hook( const struct swlauncher_chain *chain, unsigned int i,
++                                 struct win_hook_params *info, WCHAR *module )
++{
++    info->handle       = chain->hook[i].handle;
++    info->proc         = chain->hook[i].proc;
++    info->next_unicode = chain->hook[i].unicode;
++    wcscpy( module, chain->hook[i].module );
++}
++
++/* returns FALSE if the server has to be asked */
++static BOOL get_swlauncher_first_hook( INT id, struct win_hook_params *info, WCHAR *module )
++{
++    struct swlauncher_thread *thread;
++    struct swlauncher_chain *chain;
++
++    if (id != WH_CALLWNDPROC && id != WH_CALLWNDPROCRET) return FALSE;
++    if (!(thread = get_swlauncher_thread())) return FALSE;
++    chain = &thread->chains[id == WH_CALLWNDPROCRET];
++    if (!is_swlauncher_chain_valid( chain, id )) read_swlauncher_chain( chain, id );
++    if (!chain->valid || !chain->count) return FALSE;
++    use_swlauncher_hook( chain, 0, info, module );
++    return TRUE;
++}
++
++/* the same for the hook after this one; the procedure is 0 if there is none */
++static BOOL get_swlauncher_next_hook( HHOOK handle, struct win_hook_params *info, WCHAR *module )
++{
++    struct swlauncher_thread *thread;
++    struct swlauncher_chain *chain;
++    unsigned int i, j;
++    BOOL usable;
++
++    if (!handle || !(thread = get_swlauncher_thread())) return FALSE;
++    for (i = 0; i < ARRAY_SIZE(thread->chains); i++)
++    {
++        chain = &thread->chains[i];
++        for (j = 0; j < chain->count; j++) if (chain->hook[j].handle == handle) break;
++        if (j == chain->count) continue;
++
++        info->id = i ? WH_CALLWNDPROCRET : WH_CALLWNDPROC;
++        module[0] = 0;
++        if (is_swlauncher_chain_valid( chain, info->id ))
++        {
++            if (++j < chain->count) use_swlauncher_hook( chain, j, info, module );
++            return TRUE;
++        }
++        /* A hook was added or removed after this chain began, maybe this one. The server only knows what
++         * comes after a hook that still exists, so look for the next one that does. */
++        for (; j < chain->count; j++)
++        {
++            SERVER_START_REQ( get_hook_info )
++            {
++                req->handle = wine_server_user_handle( chain->hook[j].handle );
++                req->get_next = 0;
++                req->event = EVENT_MIN;
++                usable = !wine_server_call( req ) && reply->proc;
++            }
++            SERVER_END_REQ;
++            if (!usable) continue;
++            if (chain->hook[j].handle == handle) return FALSE;
++            use_swlauncher_hook( chain, j, info, module );
++            return TRUE;
++        }
++        return TRUE;
++    }
++    return FALSE;
++}
++
+ /***********************************************************************
+  *	     NtUserCallNextHookEx (win32u.@)
+  */
+@@ -367,6 +583,7 @@
+ 
+     memset( &info, 0, sizeof(info) );
+ 
++    if (!get_swlauncher_next_hook( thread_info->hook, &info, module ))
+     SERVER_START_REQ( get_hook_info )
+     {
+         req->handle = wine_server_user_handle( thread_info->hook );
+@@ -445,6 +662,14 @@
+     info.prev_unicode = TRUE;
+     info.id = id;
+ 
++    if (get_swlauncher_first_hook( id, &info, module ))
++    {
++        info.code   = code;
++        info.wparam = wparam;
++        info.lparam = lparam;
++        return call_hook( &info, module, lparam_size, message_size, ansi );
++    }
++
+     SERVER_START_REQ( start_hook_chain )
+     {
+         req->id = info.id;
 --- a/dlls/win32u/message.c
 +++ b/dlls/win32u/message.c
 @@ -3023,6 +3023,7 @@
@@ -324,11 +600,12 @@ PATCH
  
 --- a/dlls/win32u/win32u_private.h
 +++ b/dlls/win32u/win32u_private.h
-@@ -288,6 +288,7 @@
+@@ -288,6 +288,8 @@
  extern UINT get_window_dpi_awareness_context( HWND hwnd );
  extern MINMAXINFO get_min_max_info( HWND hwnd );
  extern HWND get_window_relative( HWND hwnd, UINT rel );
 +extern void swlauncher_tree_changed(void);
++extern BOOL is_swlauncher_tree_process(void);
  extern DWORD get_window_thread( HWND hwnd, DWORD *process );
  extern HWND is_current_process_window( HWND hwnd );
  extern HWND is_current_thread_window( HWND hwnd );
@@ -367,7 +644,7 @@ PATCH
 +    InterlockedIncrement( &swlauncher_tree_changes );
 +}
 +
-+static BOOL is_swlauncher_tree_process(void)
++BOOL is_swlauncher_tree_process(void)
 +{
 +    static int wanted = -1;
 +

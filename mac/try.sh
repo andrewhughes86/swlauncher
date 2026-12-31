@@ -4,6 +4,24 @@
 #   zsh ~/Library/Application\ Support/swlauncher-mac/try/undo.sh
 # Running this again first goes back to the released version, and so does a normal update.
 set -eu
+check_answers() ( # check_answers WORK KIT SOURCE, in a shell of its own because of env.sh
+    work="$1" try_source="$3"
+    source "$2/scripts/env.sh"
+    compiler="$(sw_mingw_bin)/x86_64-w64-mingw32-clang"
+    for name in hook window; do
+        mkdir "$work/$name"
+        curl -fsSL "$try_source/$name-test.c" -o "$work/$name.c"
+        "$compiler" -O1 -o "$work/$name/sldworks.exe" "$work/$name.c" -lole32 -luser32
+        wine "$work/$name/sldworks.exe" < /dev/null > "$work/$name.out" & app=$!
+        for _ in {1..120}; do kill -0 $app 2> /dev/null || break; sleep 1; done
+        kill $app 2> /dev/null || true
+        print "${name}s: $(tr -d '\r' < "$work/$name.out")"
+        grep -q ' wrong=0' "$work/$name.out" || failed=1
+    done
+    wineserver -k || true
+    wineserver -w
+    [[ -z "${failed:-}" ]]
+)
 main() {
     local source="${SWL_TRY_SOURCE:-https://raw.githubusercontent.com/andrewhughes86/swlauncher/quick-mac/mac}"
     local kit="$HOME/SolidWorksMakerMac" saved="$HOME/Library/Application Support/swlauncher-mac/try"
@@ -65,6 +83,13 @@ UNDO
         /bin/zsh "$saved/undo.sh" < /dev/null
         stop 'the experiment could not be built. SOLIDWORKS is as it was before. Please copy the text above to me.'
     fi
+    print 'Checking the answers of the new Wine. This takes about a minute.'
+    if ! check_answers "$work" "$kit" "$source" > "$work/check" 2>&1; then
+        grep -v ':fixme:' "$work/check" | tail -n 30
+        /bin/zsh "$saved/undo.sh" < /dev/null
+        stop 'the check found a mistake in the experiment. SOLIDWORKS is as it was before. Please copy the text above to me.'
+    fi
+    grep -E '^(hooks|windows): ' "$work/check"
     # The name of a release would hide the Update button of the next release.
     print "try $(cat "$kit/.swlauncher-fixes-5") $(date '+%m-%d %H:%M')" > "$kit/.swlauncher-fixes-try"
     rm "$kit/.swlauncher-fixes-5"

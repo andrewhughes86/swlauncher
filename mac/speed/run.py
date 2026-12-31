@@ -31,7 +31,9 @@ def program(args):
     """The name of the program that a command line of ps starts."""
     windows = re.search(r"([^\\/]+?)\.exe", args, re.I)
     if windows and re.match(r"^[a-z]:\\|.*\bwine", args, re.I):
-        return windows.group(1).lower()
+        # A browser has a process for each job, for example "renderer".
+        job = re.search(r" --type=([a-z-]{1,20})\b", args)
+        return windows.group(1).lower() + (" " + job.group(1) if job else "")
     return args.split(" -")[0].rsplit("/", 1)[-1].strip()
 
 
@@ -50,6 +52,14 @@ def processes():
 def cad():
     found = [p for p in processes() if p[3] == "sldworks"]
     return max(found, key=lambda p: p[1])[0] if found else None
+
+
+def browser():
+    """The busiest process of the browser inside SOLIDWORKS, over one second."""
+    before = {p[0]: p[2] for p in processes() if p[3].startswith("swcefsubproc")}
+    time.sleep(1)
+    used = [(p[2] - before[p[0]], p[0], p[3]) for p in processes() if p[0] in before]
+    return max(used)[1:] if used else (None, None)
 
 
 class Sampler(threading.Thread):
@@ -183,8 +193,19 @@ def start():
 def work(exe, sampler):
     """Runs the test program and follows its lines."""
     steps, errors, values, samples, begun = [], [], {}, [], {}
-    modules, profiles, threads = [], [], {}
+    modules, profiles, threads, helpers = [], [], {}, []
     seen = os.path.join(OUT, "callers.txt")
+
+    def look_at_browser():
+        pid, name = browser()
+        if pid:
+            path = os.path.join(OUT, "profile-browser.txt")
+            profiles.append((name, path))
+            before = thread_times(pid)
+            output("sample", str(pid), "4", "-mayDie", "-file", path)
+            after = thread_times(pid)
+            used = [(b - (before[i] if i < len(before) else 0), i) for i, b in enumerate(after)]
+            threads[name] = [[i, round(100 * t / 5)] for t, i in sorted(used, reverse=True)[:12]]
     p = subprocess.Popen(["wine", exe, "C:\\" + WORK] + (["look"] if LOOK else []), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     for raw in p.stdout:
         fields = raw.decode("utf-8", "replace").strip().split("|")
@@ -192,6 +213,10 @@ def work(exe, sampler):
             begun[fields[1]] = time.time()
             if fields[1].startswith("profile "):
                 path = os.path.join(OUT, re.sub(r"\W+", "-", fields[1]) + ".txt")
+                if LOOK and fields[1] == "profile idle, part open":
+                    helper = threading.Thread(target=look_at_browser, daemon=True)
+                    helper.start()
+                    helpers.append(helper)
                 pid = cad()
                 if pid:
                     profiles.append((fields[1], path))
@@ -218,6 +243,8 @@ def work(exe, sampler):
         elif fields[0] == "value" and len(fields) >= 3:
             values[fields[1]] = fields[2]
     code = p.wait()
+    for h in helpers:
+        h.join(60)
     for s in samples:
         try:
             s.wait(60)
