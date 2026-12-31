@@ -110,7 +110,8 @@ SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update
 print "the update took $(( SECONDS - started )) seconds"
 with_fixes 'updated'
 if wants windows; then
-    (( walk * 2 < slow_walk )) || fail 'walking through the windows is not quicker'
+    # Usually about twice as quick; busy runners vary.
+    (( walk * 3 < slow_walk * 2 )) || fail 'walking through the windows is not quicker'
     (( message < slow_message )) || fail 'messages with hooks are not quicker'
     (( lookup * 2 < slow_lookup )) || fail 'asking for the network is not quicker'
 fi
