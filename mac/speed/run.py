@@ -173,8 +173,8 @@ def build():
 def start():
     """Opens SOLIDWORKS and waits until it is ready. Returns the times that took."""
     clock = time.time()
-    # In the start test Wine writes down when it loads each DLL.
-    extra = ["--env", "WINEDEBUG=-all,+timestamp,+pid,+loaddll"] if START else []
+    # In the start test Wine writes down when it loads each DLL and calls the network (names and sizes, not contents).
+    extra = ["--env", "WINEDEBUG=-all,+timestamp,+pid,+loaddll,+winsock"] if START else []
     subprocess.run(["open", *extra, APP], check=True)
     print("Opening SOLIDWORKS. Sign in if it asks...", flush=True)
     while cad() is None:
@@ -218,7 +218,7 @@ class Starting(threading.Thread):
                 began = now
                 self.jobs.append(threading.Thread(target=self.sample, args=(pid,), daemon=True))
                 self.jobs[-1].start()
-            if began is not None and now - began > (8, 20, 32, 9999)[next_look]:
+            if began is not None and now - began > (10, 15, 19, 23, 28, 45, 9999)[next_look]:
                 next_look += 1
                 self.jobs.append(threading.Thread(target=self.inspect, args=(now - began,), daemon=True))
                 self.jobs[-1].start()
@@ -272,6 +272,66 @@ def loads():
     lines = ["%8.2f %s %s" % r for r in rows]
     gaps = ["  %6.1f s to %6.1f s   %-28s then %s" % (a[0], b[0], a[2], b[2]) for a, b in zip(rows, rows[1:]) if b[0] - a[0] > 0.4]
     return lines, ["%d DLLs; pauses of more than 0.4 s between them (from the start of its program):" % len(rows)] + gaps
+
+
+def network():
+    """What SOLIDWORKS asked from the internet while it started and how long each call took. Server names only:
+    no addresses, and long numbers in a name (they can be an account) become N."""
+    line = re.compile(r"^\s*(\d+\.\d+):([0-9a-f]+):([0-9a-f]+):trace:(loaddll|winsock):(\S+) (.*)")
+    try:
+        with open(RUN_LOG, errors="replace") as f:
+            found = [m.groups() for m in map(line.match, f) if m]
+    except OSError:
+        return [], ["no log"]
+    cads = [e[1] for e in found if e[3] == "loaddll" and re.search(r'Loaded L".*sldworks\.exe"', e[5], re.I)]
+    if not cads:
+        return [], ["SOLIDWORKS is not in the log"]
+    found = [e for e in found if e[1] == cads[-1]]
+    first, starting = float(found[0][0]), found[0][2]
+    calls = {}
+    for at, _, thread, channel, what, text in found:
+        if channel == "winsock":
+            calls.setdefault(thread, []).append((float(at) - first, what, text))
+    # Which name an address belongs to, from the answers to the lookups.
+    names, sockets, rows, total = {}, {}, [], {}
+    for events in calls.values():
+        asked = None
+        for _, what, text in events:
+            m = re.search(r'\b(?:node|nodename|name) L?"([^"]+)"', text)
+            if m and "addrinfo" in what.lower():
+                asked = m.group(1)
+            m = re.search(r"=> .*address ([0-9a-fA-F.:]+)", text)
+            if m and asked:
+                names[m.group(1)] = asked
+    ordered = sorted((at, thread, i) for thread, events in calls.items() for i, (at, _, _) in enumerate(events))
+    for at, thread, i in ordered:
+        events = calls[thread]
+        _, what, text = events[i]
+        if text.startswith("=>"):
+            continue
+        took = events[i + 1][0] - at if i + 1 < len(events) else 0
+        socket = re.search(r"socket (0x[0-9a-f]+|0)", text)
+        address = re.search(r"family (\w+), address ([0-9a-fA-F.:]+), port (\d+)", text)
+        name = re.search(r'\b(?:node|nodename|name) L?"([^"]+)"', text)
+        lookup = "addrinfo" in what.lower() and name
+        connect = "connect" in what.lower() and address
+        if lookup:
+            where = name.group(1)
+        elif connect:
+            family, ip, port = address.groups()
+            where = "%s %s port %s" % (names.get(ip, "this Mac" if ip in ("127.0.0.1", "::1") else "an address without a name"), "IPv6" if family == "AF_INET6" else "IPv4", port)
+            if socket:
+                sockets[socket.group(1)] = where
+        else:
+            where = sockets.get(socket.group(1), "") if socket else ""
+        where = re.sub(r"\d{5,}", "N", where)
+        if lookup or connect or took > 0.25:
+            rows.append("%8.2f  %-15s %-28s %6.2f s  %s" % (at, "starting thread" if thread == starting else "thread " + thread, what, took, where))
+        if thread == starting:
+            count, seconds = total.get((what, where), (0, 0))
+            total[what, where] = count + 1, seconds + took
+    top = ["  %6.1f s  %4d x %-24s %s" % (seconds, count, what, where) for (what, where), (count, seconds) in sorted(total.items(), key=lambda t: -t[1][1])[:25]]
+    return rows, ["%d network calls; the starting thread, time from each call to its next one:" % sum(map(len, calls.values()))] + top
 
 
 def work(exe, sampler):
@@ -437,6 +497,7 @@ def summary(data):
             if data["rows"].index(a) % 5 == 0:
                 lines.append("  %5.0f s  %s" % (a[0], "  ".join("%s %d%%" % x for x in b[1].items())))
         lines += ["", "What SOLIDWORKS loads"] + data["loads"]
+        lines += ["", "What SOLIDWORKS asks from the internet"] + data["network"]
     if data["threads"]:
         lines += ["", "Busiest threads (number: percent of one core)"]
         lines += ["  %-32s %s" % (n, "  ".join("%d: %d%%" % tuple(t) for t in ts if t[1])) for n, ts in data["threads"].items()]
@@ -502,6 +563,9 @@ def main():
         lines, data["loads"] = loads()
         with open(os.path.join(OUT, "dlls.txt"), "w") as f:
             f.write(hide("\n".join(lines)) + "\n")
+        lines, data["network"] = network()
+        with open(os.path.join(OUT, "network.txt"), "w") as f:
+            f.write(hide("\n".join(lines)) + "\n")
     tops = ""
     for name, path in profiles:
         if os.path.isfile(path):
@@ -515,7 +579,7 @@ def main():
     for path, content in zip(files, (text, hide(json.dumps(data, indent=1)))):
         with open(path, "w") as f:
             f.write(content)
-    files += glob.glob(os.path.join(OUT, "callers.txt")) + glob.glob(os.path.join(OUT, "dlls.txt"))
+    files += glob.glob(os.path.join(OUT, "callers.txt")) + glob.glob(os.path.join(OUT, "dlls.txt")) + glob.glob(os.path.join(OUT, "network.txt"))
     files += [path for _, path in profiles if os.path.isfile(path)]
     print("\n" + text + "\nSaved in " + OUT)
     send(files, text + tops)

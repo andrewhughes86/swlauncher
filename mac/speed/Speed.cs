@@ -279,7 +279,19 @@ class Speed
             return true;
         }, IntPtr.Zero);
         if (threads.ContainsKey(main)) { busy.Remove(main); busy.Insert(0, main); if (!moves.ContainsKey(main)) moves[main] = 0; }
-        if (busy.Count > 4) busy.RemoveRange(4, busy.Count - 4);
+        // While SOLIDWORKS starts, another window can be the largest. The thread that starts it began in the program itself.
+        foreach (KeyValuePair<uint, IntPtr> t in threads)
+        {
+            IntPtr began;
+            NtQueryInformationThread(t.Value, 9, out began, 8, IntPtr.Zero);
+            if (t.Key == main || !(Place(began.ToInt64()) ?? "").StartsWith("sldworks.exe", StringComparison.OrdinalIgnoreCase)) continue;
+            busy.Remove(t.Key);
+            busy.Insert(0, t.Key);
+            if (!moves.ContainsKey(t.Key)) moves[t.Key] = 0;
+            break;
+        }
+        int most = when == "sldworks" ? 2 : 4;
+        if (busy.Count > most) busy.RemoveRange(most, busy.Count - most);
         Say("look|" + when + "|" + threads.Count + " threads, " + moves.Count + " not waiting");
         Dictionary<long, string> callers = new Dictionary<long, string>();
         byte[] stack = new byte[24576], code = new byte[8];
