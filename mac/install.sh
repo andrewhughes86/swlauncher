@@ -677,6 +677,10 @@ BUILD
 # Build the fix into an installed SOLIDWORKS. Only Wine's own files change.
 update() {
     [ -f "$ROOT/.swlauncher" ] || stop "SOLIDWORKS was not installed by this program, so it cannot be updated by it."
+    # An experiment of try.sh goes away first; its patches may differ from the released ones.
+    if [ "${SWL_TRY:-0}" != 1 ] && [ -f "$MINE/try/undo.sh" ]; then
+        /bin/zsh "$MINE/try/undo.sh" < /dev/null || stop 'could not remove the experiment. Quit SOLIDWORKS, wait half a minute, then try again.'
+    fi
     versions
     if [ -f "$FIXED" ]; then
         say 'Everything is up to date.'
