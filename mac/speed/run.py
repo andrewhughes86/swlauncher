@@ -109,6 +109,8 @@ def hide(text):
     for name in names:
         name = name.strip()
         if len(name) > 2:
+            if len(name) > 15:  # Windows programs see the first 15 letters of the computer's name
+                text = re.sub(r"(?<![A-Za-z0-9])" + re.escape(name[:15]) + r"(?![A-Za-z0-9])", "<name>", text, flags=re.I)
             text = re.sub(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", "<name>", text, flags=re.I)
     return re.sub(r"[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}", "<email>", text)
 
