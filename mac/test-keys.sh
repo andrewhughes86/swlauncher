@@ -6,6 +6,8 @@ set -eu
 here="${0:A:h}"
 source ~/SolidWorksMakerMac/scripts/env.sh
 work="$(mktemp -d /private/tmp/keys.XXXXXX)"
+mkdir -p ~/keys
+exec > >(tee ~/keys/result.txt)
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/sldworks.exe" "$here/keys-test.c" -luser32
 /usr/bin/clang -Wall -o "$work/press" "$here/press.c" -framework ApplicationServices
 "$ROOT/scripts/06-settings.sh" > /dev/null 2>&1
@@ -63,4 +65,4 @@ print "$bad broken"
 kill $app 2>/dev/null || true
 wineserver -k || true; wineserver -w
 grep -m 12 'keycode 31' "$work/err" || true
-mkdir -p ~/keys && cp "$work"/*.png "$work/out" "$work/err" ~/keys/ 2>/dev/null || true
+cp "$work"/*.png "$work/out" "$work/err" ~/keys/ 2>/dev/null || true
