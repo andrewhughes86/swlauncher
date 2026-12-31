@@ -350,6 +350,38 @@ class Speed
     }
 
     // Shorter work for the profiles. The pauses give the Mac time to finish the profile before.
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint what);
+
+    // The web pages inside SOLIDWORKS: size, whether it shows, and the titles from the page outwards.
+    static void Pages()
+    {
+        EnumWindows(delegate(IntPtr top, IntPtr unused)
+        {
+            EnumProc page = delegate(IntPtr w, IntPtr u)
+            {
+                StringBuilder name = new StringBuilder(200);
+                GetClassNameW(w, name, name.Capacity);
+                if (name.ToString().IndexOf("Chrome_WidgetWin", StringComparison.Ordinal) != 0) return true;
+                Rect r;
+                GetClientRect(w, out r);
+                string line = r.right + "x" + r.bottom + (IsWindowVisible(w) ? " shows" : " hidden");
+                for (IntPtr p = w; p != IntPtr.Zero && line.Length < 600; p = GetAncestor(p, 1))
+                {
+                    StringBuilder title = new StringBuilder(100);
+                    GetClassNameW(p, name, name.Capacity);
+                    InternalGetWindowText(p, title, title.Capacity);
+                    line += " < " + name + " '" + title + "'";
+                    if (p == top) break;
+                }
+                Say("look|page|" + Clean(line));
+                return true;
+            };
+            page(top, IntPtr.Zero);
+            EnumChildWindows(top, page, IntPtr.Zero);
+            return true;
+        }, IntPtr.Zero);
+    }
+
     static void Look(uint cad)
     {
         Step("profile idle, nothing open", delegate { Thread.Sleep(8000); return null; });
@@ -470,6 +502,15 @@ class Speed
             return true;
         }, IntPtr.Zero);
         Say("value|window|" + size.right + "x" + size.bottom);
+
+        if (args.Length > 1 && args[1] == "start") // SOLIDWORKS has just started; run.py watched it
+        {
+            Modules(cad);
+            Pages();
+            Step("ask SOLIDWORKS to quit", delegate { Call(sw, "ExitApp"); return null; });
+            Say("value|failed steps|" + failed);
+            return 0;
+        }
 
         if (args.Length > 1 && args[1] == "look")
         {

@@ -22,10 +22,14 @@ check_answers() ( # check_answers WORK KIT SOURCE, in a shell of its own because
     wineserver -w
     [[ -z "${failed:-}" ]]
 )
+measure() { # measure WORK SOURCE: what to look at in this experiment
+    curl -fsSL "$2/speed/run.sh" -o "$1/run.sh" || { print -u2 'The speed test could not be downloaded.'; exit 1; }
+    SWL_YES=1 SWL_SPEED_SOURCE="$2/speed" /bin/zsh "$1/run.sh" --start
+}
 main() {
     local source="${SWL_TRY_SOURCE:-https://raw.githubusercontent.com/andrewhughes86/swlauncher/quick-mac/mac}"
     local kit="$HOME/SolidWorksMakerMac" saved="$HOME/Library/Application Support/swlauncher-mac/try"
-    local work wine_dir system src file n=0
+    local work wine_dir system src file version n=0
     stop() { print -u2 "\nStopped: $*"; exit 1; }
     [[ -f "$kit/.swlauncher" && -d "$HOME/Applications/SolidWorks.app" ]] || stop 'SOLIDWORKS is not installed here by swlauncher.'
     if ps -axo args= | grep -i 'sldworks[.]exe' > /dev/null; then stop 'SOLIDWORKS is open. Save your work and quit it, then paste the line again.'; fi
@@ -34,10 +38,20 @@ main() {
         (( ++n < 45 )) || stop 'SOLIDWORKS is still closing. Wait a minute, then paste the line again.'
         sleep 2
     done
-    if [[ -f "$saved/undo.sh" ]]; then /bin/zsh "$saved/undo.sh" < /dev/null || stop 'could not go back to the released version first.'; fi
-
     work="$(mktemp -d /private/tmp/swl-try.XXXXXX)"
     curl -fsSL "$source/install.sh" -o "$work/install.sh" || stop 'the download failed.'
+    version="$(shasum -a 256 "$work/install.sh" | cut -c 1-16)"
+    # The second experiment was built before this script wrote the version down.
+    if [[ -f "$kit/.swlauncher-fixes-try" && -d "$saved" && ! -f "$saved/built" ]] &&
+        grep -q swlauncher_hook_changes "$kit/scripts/patches/swlauncher-windows.patch"; then
+        print bfc58e917ad7f2ea > "$saved/built"
+    fi
+    if [[ -f "$saved/undo.sh" && -f "$kit/.swlauncher-fixes-try" && "$(cat "$saved/built" 2> /dev/null)" == "$version" ]]; then
+        print 'The newest experiment is already built in.'
+        measure "$work" "$source"
+        return
+    fi
+    if [[ -f "$saved/undo.sh" ]]; then /bin/zsh "$saved/undo.sh" < /dev/null || stop 'could not go back to the released version first.'; fi
     "$kit/scripts/01-storage.sh" --existing < /dev/null > /dev/null || stop 'could not open the disk image with SOLIDWORKS.'
     wine_dir="$(source "$kit/scripts/env.sh" && print -r -- "$WINE_APP/Contents/Resources/wine/lib/wine")"
     system="$(source "$kit/scripts/env.sh" && print -r -- "$WINEPREFIX/drive_c/windows/system32")"
@@ -93,10 +107,10 @@ UNDO
     # The name of a release would hide the Update button of the next release.
     print "try $(cat "$kit/.swlauncher-fixes-5") $(date '+%m-%d %H:%M')" > "$kit/.swlauncher-fixes-try"
     rm "$kit/.swlauncher-fixes-5"
+    print "$version" > "$saved/built"
     print 'Built. If SOLIDWORKS misbehaves, quit it and paste this line to go back:'
     print '  zsh ~/Library/Application\\ Support/swlauncher-mac/try/undo.sh'
     print ''
-    curl -fsSL "$source/speed/look.sh" -o "$work/look.sh" || stop 'the speed test could not be downloaded.'
-    SWL_YES=1 SWL_SPEED_SOURCE="$source/speed" /bin/zsh "$work/look.sh"
+    measure "$work" "$source"
 }
 main

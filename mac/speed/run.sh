@@ -4,6 +4,7 @@
 # if "gh" is signed in here; otherwise it copies them and opens the page to paste them into.
 #   zsh run.sh             everything
 #   zsh run.sh --look      only look at where the time goes, about 3 minutes
+#   zsh run.sh --start     only look at how SOLIDWORKS starts, about 2 minutes
 #   zsh run.sh --keep      do not send, only show and save
 set -eu
 SOURCE="${SWL_SPEED_SOURCE:-https://raw.githubusercontent.com/andrewhughes86/swlauncher/main/mac/speed}"
@@ -14,11 +15,12 @@ kit="$HOME/SolidWorksMakerMac" app="$HOME/Applications/SolidWorks.app"
 if ps -axo args= | grep -i 'sldworks[.]exe' > /dev/null; then
   stop 'SOLIDWORKS is open. Save your work and quit it, wait half a minute, then run this again.'
 fi
-keep=0 look=0
+keep=0 look=0 start=0
 for option in "$@"; do
   case "$option" in
     --keep) keep=1 ;;
     --look) look=1 ;;
+    --start) start=1 ;;
     *) stop "unknown option $option" ;;
   esac
 done
@@ -27,13 +29,17 @@ gh=''
 for candidate in "$(command -v gh || true)" /opt/homebrew/bin/gh /usr/local/bin/gh "$HOME/.local/bin/gh"; do
   if [[ -z "$gh" && -x "$candidate" ]] && "$candidate" auth status > /dev/null 2>&1; then gh="$candidate"; fi
 done
-cat <<'TEXT'
+if (( start )); then
+  print 'This opens SOLIDWORKS, records what it waits for, and quits it. It takes about 2 minutes.'
+  print 'Sign in if SOLIDWORKS asks for it; otherwise leave the mouse and keyboard alone.'
+else cat <<'TEXT'
 This measures SOLIDWORKS. It takes 3 to 6 minutes and works on its own:
   - it opens SOLIDWORKS, builds a test part and an assembly, turns them, saves, reopens, and quits SOLIDWORKS
   - sign in if SOLIDWORKS asks for it; after that, leave the mouse and keyboard alone
   - close other programs first and plug the Mac in
 SOLIDWORKS must not be open on another computer with the same account.
 TEXT
+fi
 if (( keep )); then print 'The results stay on this Mac.'
 elif [[ -n "$gh" ]]; then print 'The results go to a secret page of your GitHub account. Only people with its address can see it.'
 else print 'At the end the results are copied and a GitHub page opens. That page is PUBLIC; nothing is posted until you do it.'; fi
@@ -49,5 +55,5 @@ if [[ ! -f "$here/run.py" || ! -f "$here/Speed.cs" ]]; then
 fi
 "$kit/scripts/01-storage.sh" --existing > /dev/null || stop 'could not open the disk image with SOLIDWORKS.'
 source "$kit/scripts/env.sh"
-export SWL_SPEED_VOL="$VOL" SWL_SPEED_GH="$gh" SWL_SPEED_KEEP=$keep SWL_SPEED_LOOK=$look SWL_SPEED_APP="$app" SWL_SPEED_KIT="$kit"
+export SWL_SPEED_VOL="$VOL" SWL_SPEED_GH="$gh" SWL_SPEED_KEEP=$keep SWL_SPEED_LOOK=$look SWL_SPEED_START=$start SWL_SPEED_APP="$app" SWL_SPEED_KIT="$kit"
 exec caffeinate -di python3 "$here/run.py" "$here/Speed.cs"

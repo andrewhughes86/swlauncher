@@ -9,6 +9,8 @@ OUT = os.path.join(HOME, "Library/Application Support/swlauncher-mac/speed", tim
 CSC = r"C:\windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 WORK = "swl-speed-%d" % time.time()
 LOOK = env.get("SWL_SPEED_LOOK") == "1"
+START = env.get("SWL_SPEED_START") == "1"
+RUN_LOG = os.path.join(HOME, "Library/Logs/SolidWorksWine/main-runtime/solidworks-run.log")
 
 
 def output(*command, timeout=30):
@@ -171,12 +173,14 @@ def build():
 def start():
     """Opens SOLIDWORKS and waits until it is ready. Returns the times that took."""
     clock = time.time()
-    subprocess.run(["open", APP], check=True)
+    # In the start test Wine writes down when it loads each DLL.
+    extra = ["--env", "WINEDEBUG=-all,+timestamp,+pid,+loaddll"] if START else []
+    subprocess.run(["open", *extra, APP], check=True)
     print("Opening SOLIDWORKS. Sign in if it asks...", flush=True)
     while cad() is None:
         if time.time() - clock > 900:
             sys.exit("Stopped: SOLIDWORKS did not start within 15 minutes.")
-        time.sleep(1)
+        time.sleep(0.3 if START else 1)
     process = time.time()
     ready = os.path.join(VOL, "tools", "SwReady.exe")
     for _ in range(3):  # it waits up to five minutes
@@ -188,6 +192,86 @@ def start():
     else:
         sys.exit("Stopped: SOLIDWORKS did not become ready.")
     return {"until its program runs (with any sign-in)": process - clock, "from then until it is ready": time.time() - process}
+
+
+class Starting(threading.Thread):
+    """While SOLIDWORKS starts: when each Windows program appears, and what SOLIDWORKS does every few seconds."""
+    def __init__(self, exe):
+        super().__init__(daemon=True)
+        self.exe, self.clock, self.running = exe, time.time(), True
+        self.programs, self.profiles, self.modules, self.jobs = [], [], [], []
+
+    def run(self):
+        # A new program first shows up as a copy of the one that starts it, so go by number and name.
+        known, began, next_look = {(p[0], p[3]) for p in processes()}, None, 0
+        while self.running:
+            now = time.time() - self.clock
+            for line in output("ps", "-axo", "pid=,args=").splitlines():
+                fields = line.split(None, 1)
+                if len(fields) == 2 and fields[0].isdigit() and re.search(r"\.exe", fields[1], re.I):
+                    name = program(fields[1])
+                    if (int(fields[0]), name) not in known and not re.match("swready|swl-speed", name):
+                        self.programs.append((now, name))
+                    known.add((int(fields[0]), name))
+            pid = cad()
+            if pid and began is None:
+                began = now
+                self.jobs.append(threading.Thread(target=self.sample, args=(pid,), daemon=True))
+                self.jobs[-1].start()
+            if began is not None and now - began > (8, 20, 32, 9999)[next_look]:
+                next_look += 1
+                self.jobs.append(threading.Thread(target=self.inspect, args=(now - began,), daemon=True))
+                self.jobs[-1].start()
+            time.sleep(0.25)
+
+    def sample(self, pid):
+        began = time.time()
+        for i in range(12):
+            if not self.running:
+                break
+            name = "starting, second %02d" % (time.time() - began)
+            path = os.path.join(OUT, "profile-" + re.sub(r"\W+", "-", name) + ".txt")
+            output("sample", str(pid), "5", "5", "-mayDie", "-file", path)
+            self.profiles.append((name, path))
+
+    def inspect(self, second):
+        try:
+            text = wine(self.exe, "x", "inspect", "sldworks", timeout=40).stdout.decode("utf-8", "replace")
+        except subprocess.TimeoutExpired:
+            return
+        with open(os.path.join(OUT, "callers.txt"), "a") as f:
+            for line in text.splitlines():
+                fields = line.strip().split("|")
+                if fields[0] == "look" and len(fields) == 3:
+                    f.write(hide("second %d: %s" % (second, fields[2])) + "\n")
+
+    def stop(self):
+        self.running = False
+        for job in self.jobs:
+            job.join(45)
+
+
+def loads():
+    """When SOLIDWORKS loaded each DLL, from Wine's log. Files outside Windows and the program are not named."""
+    try:
+        with open(RUN_LOG, errors="replace") as f:
+            found = re.findall(r'^\s*(\d+\.\d+):([0-9a-f]+):[0-9a-f:]*trace:loaddll:\S+ (Loaded|Unloaded) L"([^"]*)"', f.read(), re.M)
+    except OSError:
+        return [], ["no log"]
+    cads = [p for _, p, what, path in found if what == "Loaded" and path.lower().endswith("sldworks.exe")]
+    if not cads:
+        return [], ["SOLIDWORKS is not in the log (%d lines about DLLs)" % len(found)]
+    rows, first = [], None
+    for at, pid, what, path in found:
+        if pid != cads[-1]:
+            continue
+        first = float(at) if first is None else first
+        path = path.replace("\\\\", "\\")
+        ours = re.search(r"\\windows\\|\\Dassault Systemes\\|\\Common Files\\|\\SOLIDWORKS", path, re.I)
+        rows.append((float(at) - first, what, path.rsplit("\\", 1)[-1] if ours else "(another file)"))
+    lines = ["%8.2f %s %s" % r for r in rows]
+    gaps = ["  %6.1f s to %6.1f s   %-28s then %s" % (a[0], b[0], a[2], b[2]) for a, b in zip(rows, rows[1:]) if b[0] - a[0] > 0.4]
+    return lines, ["%d DLLs; pauses of more than 0.4 s between them (from the start of its program):" % len(rows)] + gaps
 
 
 def work(exe, sampler):
@@ -206,7 +290,7 @@ def work(exe, sampler):
             after = thread_times(pid)
             used = [(b - (before[i] if i < len(before) else 0), i) for i, b in enumerate(after)]
             threads[name] = [[i, round(100 * t / 5)] for t, i in sorted(used, reverse=True)[:12]]
-    p = subprocess.Popen(["wine", exe, "C:\\" + WORK] + (["look"] if LOOK else []), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(["wine", exe, "C:\\" + WORK] + (["look"] if LOOK else ["start"] if START else []), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     for raw in p.stdout:
         fields = raw.decode("utf-8", "replace").strip().split("|")
         if fields[0] == "begin" and len(fields) == 3:
@@ -337,7 +421,7 @@ def fold(path, modules):
 
 
 def summary(data):
-    lines = ["SOLIDWORKS speed test 2" + (", profiles only" if LOOK else ""), ""]
+    lines = ["SOLIDWORKS speed test 2" + (", profiles only" if LOOK else ", start only" if START else ""), ""]
     lines += ["%-14s %s" % (k, v) for k, v in {**data["facts"], **data["values"]}.items()]
     lines += ["", "Starting"] + ["  %-42s %6.1f s" % (k, v) for k, v in data["start"].items()]
     lines.append("  %-42s %s" % ("quitting", "%6.1f s" % data["quit"] if data["quit"] is not None else "not within 90 s"))
@@ -346,6 +430,13 @@ def summary(data):
         lines.append("  %-32s %8.0f ms  %s" % (s["step"], s["ms"], s["detail"]))
         if s["use"]:
             lines.append("      graphics %s%%  %s" % (s["use"]["gpu"], "  ".join("%s %d%%" % x for x in s["use"]["cpu"].items())))
+    if START:
+        lines += ["", "Programs (seconds after opening)"] + ["  %6.1f  %s" % p for p in data["programs"]]
+        lines += ["", "Processor use from second to second (percent of one core)"]
+        for a, b in zip(data["rows"], data["rows"][5:]):
+            if data["rows"].index(a) % 5 == 0:
+                lines.append("  %5.0f s  %s" % (a[0], "  ".join("%s %d%%" % x for x in b[1].items())))
+        lines += ["", "What SOLIDWORKS loads"] + data["loads"]
     if data["threads"]:
         lines += ["", "Busiest threads (number: percent of one core)"]
         lines += ["  %-32s %s" % (n, "  ".join("%d: %d%%" % tuple(t) for t in ts if t[1])) for n, ts in data["threads"].items()]
@@ -374,12 +465,28 @@ def main():
     os.makedirs(OUT)
     data = {"facts": facts()}
     sampler = Sampler()
+    starting = None
     try:
+        if START:
+            exe = build()
+            # The Mac app has to start Wine itself, as it does for you.
+            for option in ("-k", "-w"):
+                output("wineserver", option, timeout=20)
+            time.sleep(2)
+            sampler.start()
+            starting = Starting(exe)
+            starting.start()
         data["start"] = start()
+        if START:
+            starting.stop()
+            ends = [(r["at"], sampler.between(r["at"] - 5, r["at"])) for r in list(sampler.rows)]
+            data["rows"] = [(at - starting.clock, use["cpu"]) for at, use in ends if use]
+            data["programs"] = starting.programs
         exe = build()
         time.sleep(10)  # let the add-ins and the web panels settle
         print("SOLIDWORKS is ready. Leave the mouse and keyboard alone.", flush=True)
-        sampler.start()
+        if not START:
+            sampler.start()
         data["steps"], data["errors"], data["values"], modules, profiles, data["threads"] = work(exe, sampler)
         data["quit"] = quit_time() if any(s["step"] == "ask SOLIDWORKS to quit" for s in data["steps"]) else None
     finally:
@@ -390,6 +497,11 @@ def main():
     data["memory"] = max([r["memory"] for r in sampler.rows] or [0])
     data["swap after"] = output("sysctl", "-n", "vm.swapusage").strip()
     data["samples"] = [{"at": r["at"], "gpu": r["gpu"], "memory": r["memory"]} for r in sampler.rows]
+    if START:
+        profiles[:0] = starting.profiles
+        lines, data["loads"] = loads()
+        with open(os.path.join(OUT, "dlls.txt"), "w") as f:
+            f.write(hide("\n".join(lines)) + "\n")
     tops = ""
     for name, path in profiles:
         if os.path.isfile(path):
@@ -403,7 +515,7 @@ def main():
     for path, content in zip(files, (text, hide(json.dumps(data, indent=1)))):
         with open(path, "w") as f:
             f.write(content)
-    files += glob.glob(os.path.join(OUT, "callers.txt"))
+    files += glob.glob(os.path.join(OUT, "callers.txt")) + glob.glob(os.path.join(OUT, "dlls.txt"))
     files += [path for _, path in profiles if os.path.isfile(path)]
     print("\n" + text + "\nSaved in " + OUT)
     send(files, text + tops)
