@@ -6,6 +6,7 @@ here="${0:A:h}"
 fail() { print "FAIL: $*"; exit 1; }
 work="$(mktemp -d /private/tmp/speed-test.XXXXXX)"
 kit="$HOME/SolidWorksMakerMac" app="$HOME/Applications/SolidWorks.app"
+[[ ! -e "$kit" && ! -e "$app" ]] || fail 'something is installed here'
 mkdir -p "$kit/scripts" "$app/Contents/MacOS" "$work"/{bin,gh,vol/tools,prefix/drive_c}
 print '#!/bin/zsh' > "$kit/scripts/01-storage.sh"; chmod +x "$kit/scripts/01-storage.sh"
 print "export WINEPREFIX=$work/prefix VOL=$work/vol PATH=$work/bin:\$PATH" > "$kit/scripts/env.sh"
@@ -51,4 +52,7 @@ if grep -rnE "$HOME|jane|OI1000" "$SENT"; then fail 'something private is in the
 "$app/Contents/MacOS/SolidWorks"; sleep 1
 if zsh "$here/run.sh" --keep > "$work/out" 2>&1; then fail 'it ran while SOLIDWORKS was open'; fi
 grep -q 'SOLIDWORKS is open' "$work/out" || fail 'wrong reason'
-pkill -f 'SW.sldworks[.]exe'; print 'All good'
+pkill -f 'SW.sldworks[.]exe'
+# The next test starts from an empty Mac.
+rm -r "$kit" "$app" "$HOME/Library/Application Support/swlauncher-mac"
+print 'All good'
