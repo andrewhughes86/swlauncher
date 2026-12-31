@@ -32,6 +32,17 @@ class Speed
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string name;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string path;
     }
+    [DllImport("kernel32.dll")] static extern bool Thread32First(IntPtr snapshot, ref ThreadEntry entry);
+    [DllImport("kernel32.dll")] static extern bool Thread32Next(IntPtr snapshot, ref ThreadEntry entry);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint id);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint id);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] static extern int SuspendThread(IntPtr thread);
+    [DllImport("kernel32.dll")] static extern int ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll")] static extern bool GetThreadContext(IntPtr thread, IntPtr context);
+    [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] data, IntPtr size, out IntPtr read);
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationThread(IntPtr thread, int what, out IntPtr value, int size, IntPtr unused);
+    [StructLayout(LayoutKind.Sequential)] struct ThreadEntry { public uint size, usage, id, pid; public int priority, delta; public uint flags; }
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int left, top, right, bottom; }
 
     static readonly DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -170,8 +181,12 @@ class Speed
     }
 
     // Where each DLL is, to find out later whose code a profile saw. Add-ins from elsewhere are not named.
+    class Part { public long start, length; public string name; }
+    static List<Part> parts = new List<Part>();
+
     static void Modules(uint pid)
     {
+        parts.Clear();
         IntPtr snapshot = CreateToolhelp32Snapshot(8, pid);
         Module m = new Module();
         m.size = (uint)Marshal.SizeOf(typeof(Module));
@@ -179,14 +194,156 @@ class Speed
         {
             string path = m.path.ToLowerInvariant();
             bool known = path.StartsWith("c:\\windows\\") || path.Contains("\\dassault systemes\\") || path.Contains("\\common files\\") || path.Contains("\\microsoft");
+            parts.Add(new Part { start = m.start.ToInt64(), length = m.length, name = known ? Clean(m.name) : "an add-in" });
             Say("module|" + m.start.ToInt64().ToString("x") + "|" + m.length.ToString("x") + "|" + (known ? Clean(m.name) : "an add-in"));
         }
+    }
+
+    static string Place(long address)
+    {
+        foreach (Part p in parts) if (address >= p.start && address < p.start + p.length) return p.name + "+" + (address - p.start).ToString("x");
+        return null;
+    }
+
+    // Stops a thread for a moment to read where it is and its stack. Returns the code address, or 0.
+    static long Peek(IntPtr process, IntPtr thread, IntPtr context, byte[] stack, out int length)
+    {
+        length = 0;
+        if (SuspendThread(thread) < 0) return 0;
+        long ip = 0;
+        try
+        {
+            Marshal.WriteInt32(context, 0x30, 0x100001); // CONTEXT_CONTROL
+            if (GetThreadContext(thread, context))
+            {
+                ip = Marshal.ReadInt64(context, 0xf8);
+                long sp = Marshal.ReadInt64(context, 0x98);
+                IntPtr read;
+                if (stack != null && ReadProcessMemory(process, new IntPtr(sp), stack, new IntPtr(stack.Length), out read)) length = stack.Length;
+                else if (stack != null)
+                {
+                    // The stack ends earlier. Read it page by page.
+                    byte[] page = new byte[4096];
+                    while (length < stack.Length)
+                    {
+                        int size = Math.Min(4096 - (int)((sp + length) & 4095), stack.Length - length);
+                        if (!ReadProcessMemory(process, new IntPtr(sp + length), page, new IntPtr(size), out read)) break;
+                        Array.Copy(page, 0, stack, length, size);
+                        length += size;
+                    }
+                }
+            }
+        }
+        finally { ResumeThread(thread); }
+        return ip;
+    }
+
+    // Names the callers in the threads that are busy. macOS cannot follow the stacks of Windows code.
+    // A value on the stack counts as a caller if it points into a DLL, just behind a call.
+    static void Inspect(string when, uint pid)
+    {
+        IntPtr process = OpenProcess(0x0410, false, pid), memory = Marshal.AllocHGlobal(0x4d0 + 16);
+        IntPtr context = new IntPtr((memory.ToInt64() + 15) & ~15L);
+        for (int i = 0; i < 0x4d0; i += 8) Marshal.WriteInt64(context, i, 0);
+        Dictionary<uint, IntPtr> threads = new Dictionary<uint, IntPtr>();
+        IntPtr snapshot = CreateToolhelp32Snapshot(4, 0);
+        ThreadEntry entry = new ThreadEntry();
+        entry.size = (uint)Marshal.SizeOf(entry);
+        for (bool more = Thread32First(snapshot, ref entry); more; more = Thread32Next(snapshot, ref entry))
+            if (entry.pid == pid) { IntPtr h = OpenThread(0x4a, false, entry.id); if (h != IntPtr.Zero) threads[entry.id] = h; }
+        CloseHandle(snapshot);
+        // A waiting thread stays where it is.
+        Dictionary<uint, int> moves = new Dictionary<uint, int>();
+        Dictionary<uint, long> last = new Dictionary<uint, long>();
+        int length;
+        for (int round = 0; round < 8; round++)
+        {
+            foreach (KeyValuePair<uint, IntPtr> t in threads)
+            {
+                long ip = Peek(process, t.Value, context, null, out length), before;
+                if (last.TryGetValue(t.Key, out before) && before != ip) moves[t.Key] = (moves.ContainsKey(t.Key) ? moves[t.Key] : 0) + 1;
+                last[t.Key] = ip;
+            }
+            Thread.Sleep(30);
+        }
+        List<uint> busy = new List<uint>(moves.Keys);
+        busy.Sort(delegate(uint a, uint b) { return moves[b].CompareTo(moves[a]); });
+        if (busy.Count > 4) busy.RemoveRange(4, busy.Count - 4);
+        Say("look|" + when + "|" + threads.Count + " threads, " + moves.Count + " not waiting");
+        Dictionary<long, string> callers = new Dictionary<long, string>();
+        byte[] stack = new byte[24576], code = new byte[8];
+        foreach (uint id in busy)
+        {
+            IntPtr start, read;
+            NtQueryInformationThread(threads[id], 9, out start, 8, IntPtr.Zero);
+            Dictionary<string, int> chains = new Dictionary<string, int>(), each = new Dictionary<string, int>();
+            Stopwatch clock = Stopwatch.StartNew();
+            int samples = 0;
+            for (; samples < 120 && clock.Elapsed.TotalSeconds < 3; samples++)
+            {
+                long ip = Peek(process, threads[id], context, stack, out length);
+                List<string> chain = new List<string>();
+                chain.Add("at " + (Place(ip) ?? "?").Split('+')[0]);
+                for (int i = 0; i + 8 <= length; i += 8)
+                {
+                    long value = BitConverter.ToInt64(stack, i);
+                    string name;
+                    if (value < 0x10000) continue;
+                    if (!callers.TryGetValue(value, out name))
+                    {
+                        name = Place(value);
+                        if (name != null && (!ReadProcessMemory(process, new IntPtr(value - 8), code, new IntPtr(8), out read) || !AfterCall(code))) name = null;
+                        callers[value] = name;
+                    }
+                    if (name != null) chain.Add(name);
+                }
+                foreach (string name in new HashSet<string>(chain)) each[name] = (each.ContainsKey(name) ? each[name] : 0) + 1;
+                string text = string.Join(" < ", chain.GetRange(0, Math.Min(chain.Count, 24)).ToArray());
+                chains[text] = (chains.ContainsKey(text) ? chains[text] : 0) + 1;
+                Thread.Sleep(5);
+            }
+            Say("look|" + when + "|thread " + id + " began in " + (Place(start.ToInt64()) ?? "?") + ", moved " + moves[id] + " of 7, " + samples + " samples");
+            Top("look|" + when + "|  in ", each, 70);
+            Top("look|" + when + "|  stack ", chains, 14);
+        }
+        foreach (IntPtr h in threads.Values) CloseHandle(h);
+        CloseHandle(process);
+        Marshal.FreeHGlobal(memory);
+    }
+
+    static bool AfterCall(byte[] c)
+    {
+        if (c[3] == 0xe8) return true;                                                     // call near
+        for (int n = 2; n <= 7; n++) if (c[8 - n] == 0xff && (c[9 - n] & 0x38) == 0x10) return true; // call through a register or memory
+        return false;
+    }
+
+    static void Top(string prefix, Dictionary<string, int> counts, int most)
+    {
+        List<KeyValuePair<string, int>> list = new List<KeyValuePair<string, int>>(counts);
+        list.Sort(delegate(KeyValuePair<string, int> a, KeyValuePair<string, int> b) { return b.Value.CompareTo(a.Value); });
+        for (int i = 0; i < list.Count && i < most; i++) Say(prefix + list[i].Value + " " + list[i].Key);
+    }
+
+    // Inspects while the main thread of this program does the step.
+    static Thread InspectDuring(string when, uint pid)
+    {
+        Thread t = new Thread(delegate()
+        {
+            Thread.Sleep(500);
+            try { Inspect(when, pid); } catch (Exception e) { Say("error|" + when + "|" + Clean(e.Message)); }
+        });
+        t.IsBackground = true;
+        t.Start();
+        return t;
     }
 
     // Shorter work for the profiles. The pauses give the Mac time to finish the profile before.
     static void Look(uint cad)
     {
         Step("profile idle, nothing open", delegate { Thread.Sleep(8000); return null; });
+        Modules(cad);
+        Step("look at idle", delegate { Inspect("idle", cad); return null; });
         object doc = null, s = null;
         Step("new part", delegate
         {
@@ -240,6 +397,14 @@ class Speed
         });
         Step("profile turning", delegate { return Turn(doc, 8); });
         Thread.Sleep(12000);
+        Modules(cad);
+        Step("look at turning", delegate
+        {
+            Thread t = InspectDuring("turning", cad);
+            string frames = null;
+            while (t.IsAlive) frames = Turn(doc, 2);
+            return frames;
+        });
         Step("close the part", delegate { Close(doc); return null; });
     }
 
@@ -267,6 +432,13 @@ class Speed
 
     [STAThread] static int Main(string[] args)
     {
+        if (args.Length > 2 && args[1] == "inspect") // to try it on another program
+        {
+            uint other = (uint)Process.GetProcessesByName(args[2])[0].Id;
+            Modules(other);
+            Inspect(args[2], other);
+            return 0;
+        }
         string folder = args[0], part = Path.Combine(folder, "plate.SLDPRT"), assembly = Path.Combine(folder, "plates.SLDASM");
         Directory.CreateDirectory(folder);
         Thread watch = new Thread(Watch);

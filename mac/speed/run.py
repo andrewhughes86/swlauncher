@@ -87,9 +87,13 @@ class Sampler(threading.Thread):
         return {"cpu": dict(list(cpu.items())[:8]), "gpu": round(sum(gpu) / len(gpu)) if gpu else None}
 
 
+NAMES = []
+
+
 def hide(text):
     text = text.replace(HOME, "~")
-    names = [output("id", "-un"), output("id", "-F"), output("scutil", "--get", "LocalHostName"), output("scutil", "--get", "ComputerName")]
+    names = NAMES or [output("id", "-un"), output("id", "-F"), output("scutil", "--get", "LocalHostName"), output("scutil", "--get", "ComputerName")]
+    NAMES[:] = names
     for name in names:
         name = name.strip()
         if len(name) > 2:
@@ -180,6 +184,7 @@ def work(exe, sampler):
     """Runs the test program and follows its lines."""
     steps, errors, values, samples, begun = [], [], {}, [], {}
     modules, profiles, threads = [], [], {}
+    seen = os.path.join(OUT, "callers.txt")
     p = subprocess.Popen(["wine", exe, "C:\\" + WORK] + (["look"] if LOOK else []), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     for raw in p.stdout:
         fields = raw.decode("utf-8", "replace").strip().split("|")
@@ -205,6 +210,9 @@ def work(exe, sampler):
         elif fields[0] == "error":
             errors.append(": ".join(fields[1:]))
             print("  ! " + errors[-1], flush=True)
+        elif fields[0] == "look" and len(fields) == 3:
+            with open(seen, "a") as f:
+                f.write(hide(fields[1] + ": " + fields[2]) + "\n")
         elif fields[0] == "module" and len(fields) == 4:
             modules.append((int(fields[1], 16), int(fields[2], 16), fields[3]))
         elif fields[0] == "value" and len(fields) >= 3:
@@ -368,6 +376,7 @@ def main():
     for path, content in zip(files, (text, hide(json.dumps(data, indent=1)))):
         with open(path, "w") as f:
             f.write(content)
+    files += glob.glob(os.path.join(OUT, "callers.txt"))
     files += [path for _, path in profiles if os.path.isfile(path)]
     print("\n" + text + "\nSaved in " + OUT)
     send(files, text + tops)
