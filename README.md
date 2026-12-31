@@ -134,7 +134,7 @@ GitHub tests every push to `main` on both systems. To release, change the versio
   Wine on Linux. The Linux version is a Rust take on it.
 - [solidworks-maker-mac](https://github.com/lazy-jubei/solidworks-maker-mac) by lazy-jubei does the installation on
   the Mac. SOLIDWORKS Setup downloads a fixed, checked version of it (v0.5.22, LGPL-2.1-or-later) and runs it with Firefox.
-  It adds three patches to Wine: File > Open works, the trackpad is calmer, and panels of add-ins scroll without stripes.
+  It adds four patches to Wine: SOLIDWORKS does not keep the processor busy while idle, File > Open works, the trackpad is calmer, and panels of add-ins scroll without stripes.
 - [Wine](https://www.winehq.org), [Proton](https://github.com/ValveSoftware/Proton) and
   [UMU](https://github.com/Open-Wine-Components/umu-launcher) run the Windows programs.
 

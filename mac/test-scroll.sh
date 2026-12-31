@@ -33,6 +33,15 @@ open_file() { # open_file NAME WANTED: once with Wine's window, once with a stan
     done
     unset WINE_MAC_FILE_DIALOG_HELPER
 }
+network() { # network NAME: sets adapters and empty
+    wine "$work/network-test.exe" > "$work/out" 2> "$work/err" || true
+    wineserver -k || true; wineserver -w
+    local line="$(tr -d '\r' < "$work/out")"
+    print "$1, network: $line"; tr -d '\r' < "$work/err" | sed 's/^/    /'
+    [[ "$line" =~ '^adapters=([0-9]+) empty=([0-9]+)$' ]] || fail 'the network test did not run'
+    adapters=$match[1] empty=$match[2]
+}
+"$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/network-test.exe" "$here/network-test.c" -lole32 -loleaut32 -lwbemuuid
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/open-test.exe" "$here/open-test.c" -lole32 -luuid -lshell32 -luser32
 parts="$WINEPREFIX/drive_c/parts"
 mkdir -p "$parts"; print x > "$parts/OPEN330SL.SLDPRT"
@@ -40,20 +49,27 @@ mkdir -p "$parts"; print x > "$parts/OPEN330SL.SLDPRT"
 printf '#!/bin/bash\nsleep 1\nprintf "0\\0000\\0%%s\\0%%s\\0" "%s" "%s/OPEN330SL.SLDPRT" > "$1"\n' "$parts" "$parts" > "$work/panel"
 chmod +x "$work/panel"
 
-[[ -f "$ROOT/.swlauncher-fixes-3" ]] || fail 'no marker after setup'
+[[ -f "$ROOT/.swlauncher-fixes-4" ]] || fail 'no marker after setup'
 try 'new install'
 (( net == 0 )) || fail 'panels still show stripes'
 open_file 'new install' 'error=0 opened=1'
+network 'new install'
+(( adapters > 0 && empty == 0 )) || fail 'an adapter with empty values, or none at all'
 
-for part in scroll trackpad open; do
+for part in scroll trackpad open network; do
     patch -R -d "$SW_BUILD_DIR/src-wine-$WINE_VERSION" -p1 -s < "$ROOT/scripts/patches/swlauncher-$part.patch"
 done
 sed -i '' '/swlauncher/d' "$ROOT/scripts/build-mac-gdi.sh"
-rm "$ROOT/.swlauncher-fixes-3" "$ROOT"/scripts/patches/swlauncher-*.patch
+rm "$ROOT/.swlauncher-fixes-4" "$ROOT"/scripts/patches/swlauncher-*.patch
+for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32/wbem"; do
+    mv "$place/wbemprox.dll.stock" "$place/wbemprox.dll"
+done
 "$ROOT/scripts/build-mac-gdi.sh"
 try 'without the fix'
 (( net > 0 )) || fail 'the fix is not what makes the difference'
 open_file 'without the fix' 'error=1'
+network 'without the fix'
+(( empty > 0 )) || fail 'the test no longer sees the endless loop'
 
 started=$SECONDS
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update
@@ -61,6 +77,8 @@ print "the update took $(( SECONDS - started )) seconds"
 try 'updated'
 (( net == 0 )) || fail 'panels still show stripes after the update'
 open_file 'updated' 'error=0 opened=1'
+network 'updated'
+(( adapters > 0 && empty == 0 )) || fail 'an adapter still has empty values after the update'
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update | tee "$work/again" | grep 'up to date'
 cat "$work/again"
 version="$(sed -n 's/^VERSION=//p' "$here/install.sh")"

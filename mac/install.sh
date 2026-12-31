@@ -15,7 +15,7 @@
 # Written for the bash 3.2 that macOS ships.
 set -u
 
-VERSION=0.5.2
+VERSION=0.6.0
 KIT=v0.5.22
 KIT_SHA=8b8923e36c8909c232f9384e4d9b5046b8745ccf7ee1231cee029a08c1197876
 KIT_URL="https://github.com/lazy-jubei/solidworks-maker-mac/releases/download/$KIT/solidworks-maker-mac-$KIT.tar.gz"
@@ -29,7 +29,7 @@ SETUP="$HOME/Applications/SOLIDWORKS Setup.app"
 RELEASE=https://github.com/andrewhughes86/swlauncher/releases/latest/download
 BUTTON="$HOME/Desktop/Send SOLIDWORKS Report.command"
 VOLUME=/Volumes/SWWine
-FIXED="$ROOT/.swlauncher-fixes-3" # made when the fixes below are built in; Setup.swift looks for it
+FIXED="$ROOT/.swlauncher-fixes-4" # made when the fixes below are built in; Setup.swift looks for it
 FIREFOX=
 for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
     if [ -z "$FIREFOX" ] && [ -x "$app/Contents/MacOS/firefox" ]; then FIREFOX="$app"; fi
@@ -53,6 +53,7 @@ setup_version() { plist_version "$SETUP" || say 'not installed'; }
 # The version whose fixes are built into Wine. The first ones did not write their number down.
 fixes_version() {
     if [ -s "$FIXED" ]; then cat "$FIXED"
+    elif [ -s "$ROOT/.swlauncher-fixes-3" ]; then cat "$ROOT/.swlauncher-fixes-3"
     elif [ -s "$ROOT/.swlauncher-fixes-2" ]; then cat "$ROOT/.swlauncher-fixes-2"
     elif [ -f "$ROOT/.swlauncher-fixes-2" ]; then say 0.5.0
     elif [ -f "$ROOT/.swlauncher-scroll" ]; then say 0.4.0
@@ -284,16 +285,50 @@ PATCH
  
      if ((hitem = GetDlgItem(This->dlg_hwnd, IDC_FILENAME)))
 PATCH
+    cat > "$ROOT/scripts/patches/swlauncher-network.patch" <<'PATCH' || stop 'could not add the network fix.'
+--- a/dlls/wbemprox/builtin.c
++++ b/dlls/wbemprox/builtin.c
+@@ -3485,7 +3485,10 @@ static enum fill_status fill_networkadapterconfig( struct table *table, const st
+         rec->index                = aa->IfIndex;
+         rec->ipaddress            = get_ipaddress( aa->FirstUnicastAddress );
+         rec->ipconnectionmetric   = 20;
+-        rec->ipenabled            = -1;
++        /* Only adapters in use, as on Windows. macOS has many interfaces without an address or a hardware
++         * address, and SOLIDWORKS repeats forever at the first one that says it is enabled but has none. */
++        rec->ipenabled            = (aa->OperStatus == IfOperStatusUp && aa->FirstUnicastAddress &&
++                                     aa->PhysicalAddressLength == 6) ? -1 : 0;
+         rec->ipsubnet             = get_ipsubnet( aa->FirstUnicastAddress );
+         rec->mac_address          = get_mac_address( aa->PhysicalAddress, aa->PhysicalAddressLength );
+         rec->settingid            = get_settingid( rec->index );
+PATCH
+    # The kit does not build this DLL. The copy in the prefix has to match the one of Wine.
+    cat > "$ROOT/scripts/swlauncher-network.sh" <<'BUILD' && chmod +x "$ROOT/scripts/swlauncher-network.sh" || stop 'could not add the network fix.'
+#!/bin/zsh
+# Written by swlauncher, run by build-mac-gdi.sh: builds and installs wbemprox.dll.
+set -eu
+source "${0:A:h}/env.sh"
+export PATH="$(sw_build_path "$(sw_mingw_bin)")" TMPDIR="$SW_BUILD_DIR/tmp"
+dll=dlls/wbemprox/x86_64-windows/wbemprox.dll
+sw_native_build make -C "$1" -j"$(/usr/sbin/sysctl -n hw.ncpu)" "$dll" >> "$ROOT/logs/winemac-gdi-build.log" 2>&1
+for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32/wbem"; do
+    [[ ! -f "$place/wbemprox.dll" || -f "$place/wbemprox.dll.stock" ]] || cp "$place/wbemprox.dll" "$place/wbemprox.dll.stock"
+    cp "$1/$dll" "$place/wbemprox.dll.new"
+    mv "$place/wbemprox.dll.new" "$place/wbemprox.dll"
+done
+BUILD
     # After the kit's own patches to the same files, and before it compiles. Lines of older versions go.
     awk '/swlauncher/ {next}
         /^mingw_bin=/ {
             print "grep -q is_swlauncher_scroll \"$SRC/dlls/win32u/dce.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-scroll.patch\""
             print "grep -q swlauncher_trackpad \"$SRC/dlls/winemac.drv/cocoa_app.m\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-trackpad.patch\""
             print "grep -q \"Report the first type before the folder\" \"$SRC/dlls/comdlg32/itemdlg.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-open.patch\""
+            print "grep -q \"Only adapters in use\" \"$SRC/dlls/wbemprox/builtin.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-network.patch\""
             found = 1
         }
         {print}
-        END {if (!found) exit 1; print "print " version " > \"$ROOT/.swlauncher-fixes-3\""}' version="$VERSION" \
+        END {if (!found) exit 1
+            print "\"$ROOT/scripts/swlauncher-network.sh\" \"$OBJ\""
+            print "print " version " > \"$ROOT/.swlauncher-fixes-4\""}' version="$VERSION" \
         "$build" > "$build.new" && cat "$build.new" > "$build" && rm "$build.new" || stop 'could not add the fixes.'
 }
 
@@ -325,8 +360,8 @@ update() {
         stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
     fi
     [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
-    say "Updated the fixes for Wine: $before -> $(fixes_version). File > Open works again, the trackpad is calmer, and panels of add-ins scroll without stripes."
-    emit finished "Updated to version $(fixes_version). File > Open works again, the trackpad is calmer, and panels of add-ins scroll without stripes."
+    say "Updated the fixes for Wine: $before -> $(fixes_version). SOLIDWORKS no longer keeps the processor busy while it does nothing."
+    emit finished "Updated to version $(fixes_version). SOLIDWORKS no longer keeps the processor busy while it does nothing."
 }
 
 # The kit downloads a Chrome of its own for the sign-in. Use the installed Firefox instead, in a

@@ -1,3 +1,5 @@
+**New in 0.6.0, for the Mac:** SOLIDWORKS no longer keeps a processor core busy while it does nothing. It asked Wine about the network adapters of the Mac and never got past the ones without an address. To update, quit SOLIDWORKS and SOLIDWORKS Setup, paste the Terminal line below, and click **Update**. There is also a [speed test](https://github.com/andrewhughes86/swlauncher/tree/main/mac/speed).
+
 **New in 0.5.2, for Linux and Mac:** File > Open works. Before, SOLIDWORKS said "Invalid parameter." and did not open the file.
 
 **New in 0.5.1:** the windows show their version, and the Mac script lists the installed and the new version.

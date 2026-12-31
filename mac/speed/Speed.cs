@@ -268,6 +268,17 @@ class Speed
         }
         List<uint> busy = new List<uint>(moves.Keys);
         busy.Sort(delegate(uint a, uint b) { return moves[b].CompareTo(moves[a]); });
+        // The thread of the main window always, even if it seems to wait.
+        uint main = 0;
+        int largest = 0;
+        EnumWindows(delegate(IntPtr w, IntPtr unused)
+        {
+            uint owner, thread = GetWindowThreadProcessId(w, out owner);
+            Rect r;
+            if (owner == pid && IsWindowVisible(w) && GetClientRect(w, out r) && r.right * r.bottom > largest) { largest = r.right * r.bottom; main = thread; }
+            return true;
+        }, IntPtr.Zero);
+        if (threads.ContainsKey(main)) { busy.Remove(main); busy.Insert(0, main); if (!moves.ContainsKey(main)) moves[main] = 0; }
         if (busy.Count > 4) busy.RemoveRange(4, busy.Count - 4);
         Say("look|" + when + "|" + threads.Count + " threads, " + moves.Count + " not waiting");
         Dictionary<long, string> callers = new Dictionary<long, string>();
@@ -302,7 +313,7 @@ class Speed
                 chains[text] = (chains.ContainsKey(text) ? chains[text] : 0) + 1;
                 Thread.Sleep(5);
             }
-            Say("look|" + when + "|thread " + id + " began in " + (Place(start.ToInt64()) ?? "?") + ", moved " + moves[id] + " of 7, " + samples + " samples");
+            Say("look|" + when + "|thread " + id + (id == main ? " (main window)" : "") + " began in " + (Place(start.ToInt64()) ?? "?") + ", moved " + moves[id] + " of 7, " + samples + " samples");
             Top("look|" + when + "|  in ", each, 70);
             Top("look|" + when + "|  stack ", chains, 14);
         }
