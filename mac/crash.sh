@@ -154,6 +154,9 @@ def exceptions():
 print("Saving what the last session left behind...", flush=True)
 left_behind("before", began - 86400)
 keep("before-run-log.txt", tail(read(LOG), 60))
+samples = [p for p in glob.glob("/private/tmp/swl-crash.*/sample.txt") if os.path.getmtime(p) > began - 86400]
+if samples:
+    keep("before-hang-sample.txt", read(max(samples, key=os.path.getmtime), 6000000))
 subprocess.run(["open", "--env", "WINEDEBUG=-all,+timestamp,+pid,+loaddll,+seh,err+all,fixme+eventlog", APP], check=True)
 print("\nSOLIDWORKS is opening. It may be slower than usual while this records.\n"
       "  1. Do what you did when it crashed.\n"
@@ -175,7 +178,7 @@ while True:
             print("Looking at what it is doing...", flush=True)
             path = os.path.join(sys.argv[4], "sample.txt")
             output("sample", str(now), "4", "-mayDie", "-file", path)
-            keep("hang-sample.txt", read(path, 400000))
+            keep("hang-sample.txt", read(path, 6000000))
         break
     time.sleep(0.5)
 gone = time.time()
@@ -194,10 +197,11 @@ try:
         words = terminal.readline().strip()
 except OSError:
     words = ""
+fixed = os.path.isfile(HOME + "/Library/Application Support/swlauncher-mac/freeze/undo.sh")
 version = [read(p).strip() for p in glob.glob(PREFIX + "/drive_c/GolfDimpleAddin/version.txt")]
-keep("0-summary.txt", "swlauncher crash recording\n\nended     %s, after %d seconds\nthe user  %s\nmarkers   %s\nadd-in    %s\nmacOS     %s\nmemory    %s\n" % (
+keep("0-summary.txt", "swlauncher crash recording\n\nended     %s, after %d seconds\nthe user  %s\nmarkers   %s\nadd-in    %s\nfreeze fix %s\nmacOS     %s\nmemory    %s\n" % (
     ended, gone - began, words or "-", ", ".join(sorted(os.path.basename(p) + " " + read(p).strip() for p in glob.glob(KIT + "/.swlauncher-fixes*"))),
-    ", ".join(version) or "no version file", output("sw_vers", "-productVersion").strip(), output("sysctl", "-n", "vm.swapusage").strip()))
+    ", ".join(version) or "no version file", "in" if fixed else "not in", output("sw_vers", "-productVersion").strip(), output("sysctl", "-n", "vm.swapusage").strip()))
 files = sorted(glob.glob(OUT + "/*.txt"))
 if GH:
     result = subprocess.run([GH, "gist", "create", "-d", "swlauncher crash", *files], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
