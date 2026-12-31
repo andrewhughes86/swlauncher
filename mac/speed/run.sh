@@ -1,0 +1,44 @@
+#!/bin/zsh
+# Measures SOLIDWORKS on this Mac. It opens SOLIDWORKS, does a fixed set of work in new files of its own,
+# quits SOLIDWORKS and shows the times. Then it sends them to a secret page (gist) of your own GitHub account
+# if "gh" is signed in here; otherwise it copies them and opens the page to paste them into.
+#   zsh run.sh            zsh run.sh --keep     do not send, only show and save
+set -eu
+SOURCE="${SWL_SPEED_SOURCE:-https://raw.githubusercontent.com/andrewhughes86/swlauncher/main/mac/speed}"
+stop() { print -u2 "\nStopped: $*"; exit 1; }
+[[ "$(uname -s)" == Darwin ]] || stop 'this script is for macOS.'
+kit="$HOME/SolidWorksMakerMac" app="$HOME/Applications/SolidWorks.app"
+[[ -d "$app" && -f "$kit/scripts/env.sh" ]] || stop 'SOLIDWORKS is not installed here by swlauncher.'
+if ps -axo args= | grep -i 'sldworks[.]exe' > /dev/null; then
+  stop 'SOLIDWORKS is open. Save your work and quit it, wait half a minute, then run this again.'
+fi
+keep=0; [[ "${1:-}" == --keep ]] && keep=1
+# Look for gh before env.sh changes the PATH.
+gh=''
+for candidate in "$(command -v gh || true)" /opt/homebrew/bin/gh /usr/local/bin/gh "$HOME/.local/bin/gh"; do
+  if [[ -z "$gh" && -x "$candidate" ]] && "$candidate" auth status > /dev/null 2>&1; then gh="$candidate"; fi
+done
+cat <<'TEXT'
+This measures SOLIDWORKS. It takes about 5 minutes and works on its own:
+  - it opens SOLIDWORKS, builds a test part and an assembly, turns them, saves, reopens, and quits SOLIDWORKS
+  - sign in if SOLIDWORKS asks for it; after that, leave the mouse and keyboard alone
+  - close other programs first and plug the Mac in
+SOLIDWORKS must not be open on another computer with the same account.
+TEXT
+if (( keep )); then print 'The results stay on this Mac.'
+elif [[ -n "$gh" ]]; then print 'The results go to a secret page of your GitHub account. Only people with its address can see it.'
+else print 'At the end the results are copied and a GitHub page opens. That page is PUBLIC; nothing is posted until you do it.'; fi
+if [[ "${SWL_YES:-0}" != 1 ]]; then
+  print -n 'Press Return to start, or type n and Return to stop. '
+  read -r reply < /dev/tty || exit 1
+  [[ -z "$reply" ]] || exit 0
+fi
+here="${0:A:h}"
+if [[ ! -f "$here/run.py" || ! -f "$here/Speed.cs" ]]; then
+  here="$(mktemp -d /private/tmp/swl-speed.XXXXXX)"
+  for file in run.py Speed.cs; do curl -fsSL "$SOURCE/$file" -o "$here/$file" || stop "could not download $file."; done
+fi
+"$kit/scripts/01-storage.sh" --existing > /dev/null || stop 'could not open the disk image with SOLIDWORKS.'
+source "$kit/scripts/env.sh"
+export SWL_SPEED_VOL="$VOL" SWL_SPEED_GH="$gh" SWL_SPEED_KEEP=$keep SWL_SPEED_APP="$app" SWL_SPEED_KIT="$kit"
+exec caffeinate -di python3 "$here/run.py" "$here/Speed.cs"

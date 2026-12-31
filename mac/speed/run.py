@@ -1,0 +1,304 @@
+"""Started by run.sh. Runs Speed.cs in SOLIDWORKS, watches the Mac meanwhile, writes and sends the results."""
+import glob, hashlib, json, os, re, shutil, subprocess, sys, threading, time
+
+env = os.environ
+SOURCE = sys.argv[1]
+PREFIX, VOL, KIT, APP = env["WINEPREFIX"], env["SWL_SPEED_VOL"], env["SWL_SPEED_KIT"], env["SWL_SPEED_APP"]
+HOME = os.path.expanduser("~")
+OUT = os.path.join(HOME, "Library/Application Support/swlauncher-mac/speed", time.strftime("%Y-%m-%d_%H.%M.%S"))
+CSC = r"C:\windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+WORK = "swl-speed-%d" % time.time()
+PROFILES = ("profile turning", "profile rebuilding")
+
+
+def output(*command, timeout=30):
+    try:
+        return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def seconds(text):
+    """ps prints processor time as [days-][hours:]minutes:seconds."""
+    days, _, rest = text.rpartition("-")
+    total = 0.0
+    for part in rest.split(":"):
+        total = total * 60 + float(part)
+    return total + 86400 * int(days or 0)
+
+
+def program(args):
+    """The name of the program that a command line of ps starts."""
+    windows = re.search(r"([^\\/]+?)\.exe", args, re.I)
+    if windows and re.match(r"^[a-z]:\\|.*\bwine", args, re.I):
+        return windows.group(1).lower()
+    return args.split(" -")[0].rsplit("/", 1)[-1].strip()
+
+
+def processes():
+    found = []
+    for line in output("ps", "-axo", "pid=,rss=,time=,args=").splitlines():
+        fields = line.split(None, 3)
+        if len(fields) == 4:
+            try:
+                found.append((int(fields[0]), int(fields[1]), seconds(fields[2]), program(fields[3])))
+            except ValueError:
+                pass
+    return found
+
+
+def cad():
+    found = [p for p in processes() if p[3] == "sldworks"]
+    return max(found, key=lambda p: p[1])[0] if found else None
+
+
+class Sampler(threading.Thread):
+    """Once a second: processor time of each program, graphics use, memory of SOLIDWORKS."""
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.rows, self.running = [], True
+
+    def run(self):
+        while self.running:
+            started = time.time()
+            cpu, memory, pids = {}, 0, {}
+            for pid, rss, used, name in processes():
+                pids[pid] = (name, used)
+                if name == "sldworks":
+                    memory = max(memory, rss // 1024)
+            busy = re.findall(r'"Device Utilization %"=(\d+)', output("ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"))
+            self.rows.append({"at": started, "cpu": pids, "gpu": max(map(int, busy)) if busy else None, "memory": memory})
+            time.sleep(max(0.1, 1 - (time.time() - started)))
+
+    def between(self, start, end):
+        """Average use from start to end. Processor use is in percent of one core."""
+        rows = [r for r in list(self.rows) if start - 1 <= r["at"] <= end + 1]
+        inside = [r for r in rows if start <= r["at"] <= end + 0.5]
+        if len(rows) < 2 or end - start < 2:
+            return None
+        first, last = rows[0], rows[-1]
+        cpu = {}
+        for pid, (name, used) in last["cpu"].items():
+            before = first["cpu"].get(pid)
+            cpu[name] = cpu.get(name, 0) + used - (before[1] if before and before[0] == name else 0 if before is None else used)
+        length = last["at"] - first["at"]
+        cpu = {n: round(100 * t / length) for n, t in sorted(cpu.items(), key=lambda x: -x[1]) if t / length > 0.02}
+        gpu = [r["gpu"] for r in inside if r["gpu"] is not None]
+        return {"cpu": dict(list(cpu.items())[:8]), "gpu": round(sum(gpu) / len(gpu)) if gpu else None}
+
+
+def hide(text):
+    text = text.replace(HOME, "~")
+    names = [output("id", "-un"), output("id", "-F"), output("scutil", "--get", "LocalHostName"), output("scutil", "--get", "ComputerName")]
+    for name in names:
+        name = name.strip()
+        if len(name) > 2:
+            text = re.sub(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])", "<name>", text, flags=re.I)
+    return re.sub(r"[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}", "<email>", text)
+
+
+def facts():
+    def registry(name, file="user.reg"):
+        try:
+            with open(os.path.join(PREFIX, file), encoding="utf-8", errors="replace") as f:
+                found = re.findall(r'^"%s"=(.*)$' % re.escape(name), f.read(), re.M)
+            return ",".join(found) or "not set"
+        except OSError:
+            return "unknown"
+
+    def first(pattern, text):
+        found = re.search(pattern, text, re.M)
+        return found.group(1).strip() if found else "unknown"
+    screens = output("system_profiler", "SPDisplaysDataType")
+    config = ""
+    if os.path.isfile(os.path.join(KIT, "config.local.zsh")):
+        with open(os.path.join(KIT, "config.local.zsh"), errors="replace") as f:
+            # Never the account or the address of the platform.
+            config = ", ".join(m for m in re.findall(r"^\s*export\s+(\w+=\S+)", f.read(), re.M) if not re.match("SW_TENANT|SW_REGISTRY", m))
+    fixes = [open(p).read().strip() or os.path.basename(p) for p in glob.glob(os.path.join(KIT, ".swlauncher-fixes*"))]
+    return {
+        "Mac": output("sysctl", "-n", "hw.model").strip() + ", " + output("sysctl", "-n", "machdep.cpu.brand_string").strip(),
+        "macOS": output("sw_vers", "-productVersion").strip(),
+        "memory": "%d GB" % (int(output("sysctl", "-n", "hw.memsize").strip() or 0) >> 30),
+        "swap": output("sysctl", "-n", "vm.swapusage").strip(),
+        "screens": "; ".join(re.findall(r"(?:Resolution|UI Looks like): (.*)", screens)) or "unknown",
+        "power": first(r"drawing from '(.*)'", output("pmset", "-g", "batt")) + ", low power mode " + first(r"lowpowermode\s+(\d)", output("pmset", "-g")),
+        "heat": " / ".join(l.strip() for l in output("pmset", "-g", "therm").splitlines() if l.strip())[:200],
+        "load before": output("sysctl", "-n", "vm.loadavg").strip(),
+        "kit": open(os.path.join(KIT, ".swlauncher")).read().strip() if os.path.isfile(os.path.join(KIT, ".swlauncher")) else "unknown",
+        "fixes": ", ".join(sorted(fixes)) or "none",
+        "Retina": registry("RetinaMode"), "dots per inch": registry("LogPixels"),
+        "settings": config or "none",
+    }
+
+
+def wine(*command, timeout=60):
+    return subprocess.run(["wine", *command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+
+
+def build():
+    """Compiles Speed.cs once for each version of it."""
+    tools = os.path.join(VOL, "tools")
+    os.makedirs(tools, exist_ok=True)
+    with open(SOURCE, "rb") as f:
+        name = "swl-speed-" + hashlib.sha256(f.read()).hexdigest()[:12]
+    exe = os.path.join(tools, name + ".exe")
+    if not os.path.isfile(exe):
+        for old in glob.glob(os.path.join(tools, "swl-speed-*")):
+            os.remove(old)
+        shutil.copy(SOURCE, os.path.join(tools, name + ".cs"))
+        paths = [wine("winepath", "-w", os.path.join(tools, name + end)).stdout.decode().strip().splitlines()[-1] for end in (".exe", ".cs")]
+        result = wine(CSC, "/nologo", "/platform:x64", "/target:exe", "/out:" + paths[0], paths[1], timeout=120)
+        if not os.path.isfile(exe):
+            sys.exit("Stopped: the test program could not be built.\n" + result.stdout.decode("utf-8", "replace"))
+    return exe
+
+
+def start():
+    """Opens SOLIDWORKS and waits until it is ready. Returns the times that took."""
+    clock = time.time()
+    subprocess.run(["open", APP], check=True)
+    print("Opening SOLIDWORKS. Sign in if it asks...", flush=True)
+    while cad() is None:
+        if time.time() - clock > 900:
+            sys.exit("Stopped: SOLIDWORKS did not start within 15 minutes.")
+        time.sleep(1)
+    process = time.time()
+    ready = os.path.join(VOL, "tools", "SwReady.exe")
+    for _ in range(3):  # it waits up to five minutes
+        if b"StartupProcessCompleted=True" in wine(ready, timeout=400).stdout:
+            break
+        if cad() is None:
+            sys.exit("Stopped: SOLIDWORKS closed while it was starting.")
+        time.sleep(2)
+    else:
+        sys.exit("Stopped: SOLIDWORKS did not become ready.")
+    return {"until its program runs (with any sign-in)": process - clock, "from then until it is ready": time.time() - process}
+
+
+def work(exe, sampler):
+    """Runs the test program and follows its lines."""
+    steps, errors, values, samples, begun = [], [], {}, [], {}
+    p = subprocess.Popen(["wine", exe, "C:\\" + WORK], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    for raw in p.stdout:
+        fields = raw.decode("utf-8", "replace").strip().split("|")
+        if fields[0] == "begin" and len(fields) == 3:
+            begun[fields[1]] = time.time()
+            if fields[1] in PROFILES:
+                path = os.path.join(OUT, fields[1].replace(" ", "-") + ".txt")
+                pid = cad()
+                if pid:
+                    # Start after the first turns, end before the last.
+                    samples.append(subprocess.Popen("sleep 1; exec sample %d 5 -mayDie -file '%s'" % (pid, path), shell=True,
+                                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        elif fields[0] == "end" and len(fields) == 5:
+            name, end = fields[1], time.time()
+            steps.append({"step": name, "ms": float(fields[3]), "detail": fields[4], "start": begun.get(name, end), "end": end})
+            print("  %-34s %8.0f ms  %s" % (name, float(fields[3]), fields[4]), flush=True)
+        elif fields[0] == "error":
+            errors.append(": ".join(fields[1:]))
+            print("  ! " + errors[-1], flush=True)
+        elif fields[0] == "value" and len(fields) >= 3:
+            values[fields[1]] = fields[2]
+    code = p.wait()
+    for s in samples:
+        try:
+            s.wait(60)
+        except subprocess.TimeoutExpired:
+            s.kill()
+    time.sleep(1.2)
+    for s in steps:
+        s["use"] = sampler.between(s["start"], s["end"])
+    if code:
+        errors.append("the test program ended with code %d" % code)
+    return steps, errors, values
+
+
+def quit_time():
+    started = time.time()
+    while cad() is not None:
+        if time.time() - started > 90:
+            return None
+        time.sleep(0.5)
+    return time.time() - started
+
+
+def top(path):
+    """The functions a profile saw most often."""
+    with open(path, errors="replace") as f:
+        text = f.read()
+    found = text.find("Sort by top of stack")
+    return "\n".join(text[found:].splitlines()[:45]) if found >= 0 else "no profile"
+
+
+def summary(data):
+    lines = ["SOLIDWORKS speed test 1", ""]
+    lines += ["%-14s %s" % (k, v) for k, v in {**data["facts"], **data["values"]}.items()]
+    lines += ["", "Starting"] + ["  %-42s %6.1f s" % (k, v) for k, v in data["start"].items()]
+    lines.append("  %-42s %s" % ("quitting", "%6.1f s" % data["quit"] if data["quit"] is not None else "not within 90 s"))
+    lines += ["", "Steps (processor: percent of one core)"]
+    for s in data["steps"]:
+        lines.append("  %-32s %8.0f ms  %s" % (s["step"], s["ms"], s["detail"]))
+        if s["use"]:
+            lines.append("      graphics %s%%  %s" % (s["use"]["gpu"], "  ".join("%s %d%%" % x for x in s["use"]["cpu"].items())))
+    lines += ["", "Memory of SOLIDWORKS: %d MB at most" % data["memory"], "swap after: " + data["swap after"]]
+    lines += ["", "Problems"] + ["  " + e for e in data["errors"]] if data["errors"] else ["", "No problems"]
+    return "\n".join(lines) + "\n"
+
+
+def send(files, text):
+    gh = env.get("SWL_SPEED_GH")
+    if env.get("SWL_SPEED_KEEP") == "1":
+        return
+    if gh:
+        result = subprocess.run([gh, "gist", "create", "-d", "swlauncher speed test", *files], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.returncode == 0:
+            print("\nSent to " + result.stdout.decode().strip().splitlines()[-1] + "\nTell Claude: the speed test is done.")
+            return
+        print("\nGitHub did not take it: " + result.stderr.decode("utf-8", "replace").strip()[:300])
+    subprocess.run(["pbcopy"], input=text[:60000].encode())
+    print("\nThe results are copied. The page that opens is PUBLIC: read them, then paste with Command-V and submit.")
+    if env.get("SWL_NO_OPEN") != "1":
+        subprocess.run(["open", "https://github.com/andrewhughes86/swlauncher/issues/new?title=Speed%20test"])
+
+
+def main():
+    os.makedirs(OUT)
+    data = {"facts": facts()}
+    sampler = Sampler()
+    try:
+        data["start"] = start()
+        exe = build()
+        time.sleep(10)  # let the add-ins and the web panels settle
+        print("SOLIDWORKS is ready. Leave the mouse and keyboard alone.", flush=True)
+        sampler.start()
+        data["steps"], data["errors"], data["values"] = work(exe, sampler)
+        data["quit"] = quit_time() if any(s["step"] == "ask SOLIDWORKS to quit" for s in data["steps"]) else None
+    finally:
+        sampler.running = False
+        shutil.rmtree(os.path.join(PREFIX, "drive_c", WORK), ignore_errors=True)
+    if data["quit"] is None:
+        print("SOLIDWORKS is still open. Quit it yourself.")
+    data["memory"] = max([r["memory"] for r in sampler.rows] or [0])
+    data["swap after"] = output("sysctl", "-n", "vm.swapusage").strip()
+    data["samples"] = [{"at": r["at"], "gpu": r["gpu"], "memory": r["memory"]} for r in sampler.rows]
+    text = hide(summary(data))
+    files = [os.path.join(OUT, "summary.txt"), os.path.join(OUT, "data.json")]
+    for path, content in zip(files, (text, hide(json.dumps(data, indent=1)))):
+        with open(path, "w") as f:
+            f.write(content)
+    profiles = ""
+    for name in PROFILES:
+        path = os.path.join(OUT, name.replace(" ", "-") + ".txt")
+        if os.path.isfile(path):
+            with open(path, errors="replace") as f:
+                content = hide(f.read())
+            with open(path, "w") as f:
+                f.write(content[:3000000])
+            files.append(path)
+            profiles += "\n===== " + name + "\n" + top(path) + "\n"
+    print("\n" + text + "\nSaved in " + OUT)
+    send(files, text + profiles)
+
+
+main()

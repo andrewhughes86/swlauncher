@@ -74,6 +74,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - run: /bin/zsh mac/speed/test.sh
       - run: /bin/bash mac/test.sh
 
   mac:
