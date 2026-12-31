@@ -29,6 +29,7 @@ case "$1" in
     winepath) echo "$3" ;;
     *csc.exe) for a in "$@"; do case "$a" in /out:*) touch "${a#/out:}" ;; esac; done ;;
     *swl-speed-*.exe)
+        echo "$2 ${3:-}" >> "${0%/bin/wine}/args"
         echo 'value|SOLIDWORKS|35.0.0'; echo 'module|200000000|10000000|sldworks.exe'; echo 'look|idle|  in 7 ntdll.dll+1'; echo 'begin|new part|0'; sleep 0.2; echo 'end|new part|0|200.0|'
         step 'turn the part, shaded' 4 'fps=10.0'; step 'profile turning' 9 ''
         echo "error|save the part|$HOME/x jane@example.com"
@@ -50,6 +51,12 @@ grep -qE '^[0-9]+ \[0.*;main \(cad\);inner' "$SENT/profile-turning.txt" || fail 
 if grep -rnE "$HOME|jane|OI1000" "$SENT"; then fail 'something private is in the results'; fi
 grep -qE 'profile turning +0: [0-9]+%' "$s" || fail 'the use of each thread is missing'
 grep -q '^idle:   in 7 ntdll.dll+1' "$SENT/callers.txt" || fail 'the callers are missing'
+if grep -q 'profiles only' "$s"; then fail 'the full test was not run'; fi
+# The short run, the way a user starts it.
+rm -r "$SENT"
+SWL_SPEED_SOURCE="file://$here" PATH="$work/gh:$PATH" zsh -c 'curl -fsSL "$SWL_SPEED_SOURCE/look.sh" | zsh' | tee "$work/out"
+grep -q 'profiles only' "$s" || fail 'the short run was not used'
+grep -q 'C:.swl-speed-[0-9]* look' "$work/args" || fail 'the test program was not told'
 # While SOLIDWORKS is open it must not start.
 "$app/Contents/MacOS/SolidWorks"; sleep 1
 if zsh "$here/run.sh" --keep > "$work/out" 2>&1; then fail 'it ran while SOLIDWORKS was open'; fi
