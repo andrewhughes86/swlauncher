@@ -109,6 +109,14 @@ jobs:
             sleep 120
           done
       - run: cd ~/SolidWorksMakerMac && /bin/zsh setup.sh < /dev/null
+      - run: /bin/zsh mac/test-keys.sh
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keys
+          path: ~/keys
+          if-no-files-found: ignore
       - run: /bin/zsh mac/test-trackpad.sh
         timeout-minutes: 10
       - run: /bin/zsh mac/test-scroll.sh
