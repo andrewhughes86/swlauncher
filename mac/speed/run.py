@@ -8,7 +8,7 @@ HOME = os.path.expanduser("~")
 OUT = os.path.join(HOME, "Library/Application Support/swlauncher-mac/speed", time.strftime("%Y-%m-%d_%H.%M.%S"))
 CSC = r"C:\windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 WORK = "swl-speed-%d" % time.time()
-PROFILES = ("profile turning", "profile rebuilding")
+LOOK = env.get("SWL_SPEED_LOOK") == "1"
 
 
 def output(*command, timeout=30):
@@ -179,25 +179,34 @@ def start():
 def work(exe, sampler):
     """Runs the test program and follows its lines."""
     steps, errors, values, samples, begun = [], [], {}, [], {}
-    p = subprocess.Popen(["wine", exe, "C:\\" + WORK], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    modules, profiles, threads = [], [], {}
+    p = subprocess.Popen(["wine", exe, "C:\\" + WORK] + (["look"] if LOOK else []), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     for raw in p.stdout:
         fields = raw.decode("utf-8", "replace").strip().split("|")
         if fields[0] == "begin" and len(fields) == 3:
             begun[fields[1]] = time.time()
-            if fields[1] in PROFILES:
-                path = os.path.join(OUT, fields[1].replace(" ", "-") + ".txt")
+            if fields[1].startswith("profile "):
+                path = os.path.join(OUT, re.sub(r"\W+", "-", fields[1]) + ".txt")
                 pid = cad()
                 if pid:
+                    profiles.append((fields[1], path))
+                    threads[fields[1]] = thread_times(pid)
                     # Start after the first turns, end before the last.
                     samples.append(subprocess.Popen("sleep 1; exec sample %d 5 -mayDie -file '%s'" % (pid, path), shell=True,
                                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         elif fields[0] == "end" and len(fields) == 5:
             name, end = fields[1], time.time()
+            if name in threads:
+                before, after = threads[name], thread_times(cad())
+                used = [(b - (before[i] if i < len(before) else 0), i) for i, b in enumerate(after)]
+                threads[name] = [[i, round(100 * t / (end - begun[name]))] for t, i in sorted(used, reverse=True)[:12]]
             steps.append({"step": name, "ms": float(fields[3]), "detail": fields[4], "start": begun.get(name, end), "end": end})
             print("  %-34s %8.0f ms  %s" % (name, float(fields[3]), fields[4]), flush=True)
         elif fields[0] == "error":
             errors.append(": ".join(fields[1:]))
             print("  ! " + errors[-1], flush=True)
+        elif fields[0] == "module" and len(fields) == 4:
+            modules.append((int(fields[1], 16), int(fields[2], 16), fields[3]))
         elif fields[0] == "value" and len(fields) >= 3:
             values[fields[1]] = fields[2]
     code = p.wait()
@@ -211,7 +220,17 @@ def work(exe, sampler):
         s["use"] = sampler.between(s["start"], s["end"])
     if code:
         errors.append("the test program ended with code %d" % code)
-    return steps, errors, values
+    return steps, errors, values, modules, profiles, threads
+
+
+def thread_times(pid):
+    """Processor seconds of each thread, in the order in which sample lists them."""
+    times = []
+    for line in output("ps", "-M", "-p", str(pid)).splitlines()[1:]:
+        found = re.findall(r"\b(\d+:\d\d\.\d\d)\b", line)
+        if len(found) >= 2:
+            times.append(seconds(found[0]) + seconds(found[1]))
+    return times
 
 
 def quit_time():
@@ -223,16 +242,67 @@ def quit_time():
     return time.time() - started
 
 
-def top(path):
-    """The functions a profile saw most often."""
+def fold(path, modules):
+    """Rewrites a profile as one line for each stack: count, thread, frames from the outside in. Frames that repeat
+    are written once, and code addresses get the name of their DLL. Returns the most frequent code for the summary."""
+    modules = sorted(modules)
+
+    def frame(text):
+        address = re.search(r"\[0x([0-9a-f]+)", text)
+        address = int(address.group(1), 16) if address else 0
+        if text.startswith("???") or text.startswith("0x"):
+            for start, length, name in modules:
+                if start <= address < start + length:
+                    return "%s+%x" % (name, address - start)
+            place = re.search(r"\(in ([^)]*)\)", text)
+            return "%s@%x" % (place.group(1).replace("<unknown binary>", "?") if place else "?", address)
+        return re.sub(r"\s+(\+ .*)?\[0x.*|\s+load address.*", "", text).replace("  (in ", " (")
+
+    stacks, thread, stack, order = {}, None, [], 0
+
+    def flush(depth):
+        """Frames that end here: what their callees did not use is their own."""
+        while stack and stack[-1][0] >= depth:
+            _, count, inside, _ = stack[-1]
+            if count > inside:
+                names = []
+                for part in stack:
+                    if not names or names[-1] != part[3]:
+                        names.append(part[3])
+                key = (thread, ";".join(names))
+                stacks[key] = stacks.get(key, 0) + count - inside
+            stack.pop()
+
     with open(path, errors="replace") as f:
-        text = f.read()
-    found = text.find("Sort by top of stack")
-    return "\n".join(text[found:].splitlines()[:45]) if found >= 0 else "no profile"
+        for line in f:
+            if line.startswith("Total number") or line.startswith("Binary Images"):
+                break
+            head = re.match(r"^    (\d+) Thread_\S+(.*)", line)
+            if head:
+                flush(0)
+                thread, order = "%d%s" % (order, head.group(2).strip()[:40]), order + 1
+                continue
+            found = re.match(r"^([ +!:|]*)(\d+) (.*)$", line)
+            if found and thread is not None:
+                depth, count = len(found.group(1)), int(found.group(2))
+                flush(depth)
+                if stack:
+                    stack[-1][2] += count
+                stack.append([depth, count, 0, frame(found.group(3))])
+        flush(0)
+    with open(path, "w") as f:
+        for (name, frames), count in sorted(stacks.items(), key=lambda x: -x[1]):
+            f.write("%d [%s] %s\n" % (count, name, frames))
+    leaves = {}
+    for (name, frames), count in stacks.items():
+        parts = [re.sub(r"[+@].*", "", p) for p in frames.split(";")[-3:]]
+        key = "[%s] %s" % (name, " < ".join(reversed(parts)))
+        leaves[key] = leaves.get(key, 0) + count
+    return "\n".join("%6d %s" % (c, n[:200]) for n, c in sorted(leaves.items(), key=lambda x: -x[1])[:60])
 
 
 def summary(data):
-    lines = ["SOLIDWORKS speed test 1", ""]
+    lines = ["SOLIDWORKS speed test 2" + (", profiles only" if LOOK else ""), ""]
     lines += ["%-14s %s" % (k, v) for k, v in {**data["facts"], **data["values"]}.items()]
     lines += ["", "Starting"] + ["  %-42s %6.1f s" % (k, v) for k, v in data["start"].items()]
     lines.append("  %-42s %s" % ("quitting", "%6.1f s" % data["quit"] if data["quit"] is not None else "not within 90 s"))
@@ -241,6 +311,9 @@ def summary(data):
         lines.append("  %-32s %8.0f ms  %s" % (s["step"], s["ms"], s["detail"]))
         if s["use"]:
             lines.append("      graphics %s%%  %s" % (s["use"]["gpu"], "  ".join("%s %d%%" % x for x in s["use"]["cpu"].items())))
+    if data["threads"]:
+        lines += ["", "Busiest threads (number: percent of one core)"]
+        lines += ["  %-32s %s" % (n, "  ".join("%d: %d%%" % tuple(t) for t in ts if t[1])) for n, ts in data["threads"].items()]
     lines += ["", "Memory of SOLIDWORKS: %d MB at most" % data["memory"], "swap after: " + data["swap after"]]
     lines += ["", "Problems"] + ["  " + e for e in data["errors"]] if data["errors"] else ["", "No problems"]
     return "\n".join(lines) + "\n"
@@ -272,7 +345,7 @@ def main():
         time.sleep(10)  # let the add-ins and the web panels settle
         print("SOLIDWORKS is ready. Leave the mouse and keyboard alone.", flush=True)
         sampler.start()
-        data["steps"], data["errors"], data["values"] = work(exe, sampler)
+        data["steps"], data["errors"], data["values"], modules, profiles, data["threads"] = work(exe, sampler)
         data["quit"] = quit_time() if any(s["step"] == "ask SOLIDWORKS to quit" for s in data["steps"]) else None
     finally:
         sampler.running = False
@@ -282,23 +355,22 @@ def main():
     data["memory"] = max([r["memory"] for r in sampler.rows] or [0])
     data["swap after"] = output("sysctl", "-n", "vm.swapusage").strip()
     data["samples"] = [{"at": r["at"], "gpu": r["gpu"], "memory": r["memory"]} for r in sampler.rows]
+    tops = ""
+    for name, path in profiles:
+        if os.path.isfile(path):
+            tops += "\n===== " + name + "\n" + hide(fold(path, modules)) + "\n"
+            with open(path, errors="replace") as f:
+                content = hide(f.read())
+            with open(path, "w") as f:
+                f.write(content)
     text = hide(summary(data))
     files = [os.path.join(OUT, "summary.txt"), os.path.join(OUT, "data.json")]
     for path, content in zip(files, (text, hide(json.dumps(data, indent=1)))):
         with open(path, "w") as f:
             f.write(content)
-    profiles = ""
-    for name in PROFILES:
-        path = os.path.join(OUT, name.replace(" ", "-") + ".txt")
-        if os.path.isfile(path):
-            with open(path, errors="replace") as f:
-                content = hide(f.read())
-            with open(path, "w") as f:
-                f.write(content[:3000000])
-            files.append(path)
-            profiles += "\n===== " + name + "\n" + top(path) + "\n"
+    files += [path for _, path in profiles if os.path.isfile(path)]
     print("\n" + text + "\nSaved in " + OUT)
-    send(files, text + profiles)
+    send(files, text + tops)
 
 
 main()

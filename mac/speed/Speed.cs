@@ -23,6 +23,15 @@ class Speed
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder text, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int InternalGetWindowText(IntPtr window, StringBuilder text, int count);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr a, IntPtr b, uint flags, uint milliseconds, out IntPtr result);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Module32FirstW(IntPtr snapshot, ref Module module);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Module32NextW(IntPtr snapshot, ref Module module);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Module
+    {
+        public uint size, id, pid, usage, processUsage; public IntPtr start; public uint length; public IntPtr handle;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string path;
+    }
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int left, top, right, bottom; }
 
     static readonly DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -160,6 +169,80 @@ class Speed
         }
     }
 
+    // Where each DLL is, to find out later whose code a profile saw. Add-ins from elsewhere are not named.
+    static void Modules(uint pid)
+    {
+        IntPtr snapshot = CreateToolhelp32Snapshot(8, pid);
+        Module m = new Module();
+        m.size = (uint)Marshal.SizeOf(typeof(Module));
+        for (bool more = Module32FirstW(snapshot, ref m); more; more = Module32NextW(snapshot, ref m))
+        {
+            string path = m.path.ToLowerInvariant();
+            bool known = path.StartsWith("c:\\windows\\") || path.Contains("\\dassault systemes\\") || path.Contains("\\common files\\") || path.Contains("\\microsoft");
+            Say("module|" + m.start.ToInt64().ToString("x") + "|" + m.length.ToString("x") + "|" + (known ? Clean(m.name) : "an add-in"));
+        }
+    }
+
+    // Shorter work for the profiles. The pauses give the Mac time to finish the profile before.
+    static void Look(uint cad)
+    {
+        Step("profile idle, nothing open", delegate { Thread.Sleep(8000); return null; });
+        object doc = null, s = null;
+        Step("new part", delegate
+        {
+            doc = Call(sw, "NewDocument", Call(sw, "GetUserPreferenceStringValue", 8), 0, 0.0, 0.0);
+            Need(doc, "a new part");
+            return null;
+        });
+        if (doc == null) return;
+        Thread.Sleep(12000);
+        Modules(cad);
+        int top = 0, all = 0;
+        EnumWindows(delegate(IntPtr w, IntPtr unused)
+        {
+            uint pid;
+            GetWindowThreadProcessId(w, out pid);
+            if (pid == cad) { top++; EnumChildWindows(w, delegate(IntPtr c, IntPtr u) { all++; return true; }, IntPtr.Zero); }
+            return true;
+        }, IntPtr.Zero);
+        Say("value|windows|" + top + " with " + all + " inside them");
+        Step("profile idle, part open", delegate { Thread.Sleep(8000); return null; });
+        Thread.Sleep(12000);
+        Step("sketch", delegate
+        {
+            s = Get(doc, "SketchManager");
+            Need(Call(Get(doc, "Extension"), "SelectByID2", "Front Plane", "PLANE", 0.0, 0.0, 0.0, false, 0, nothing, 0), "selecting the Front Plane");
+            Call(s, "InsertSketch", true);
+            return null;
+        });
+        Step("profile drawing circles", delegate
+        {
+            Stopwatch clock = Stopwatch.StartNew();
+            List<double> times = new List<double>();
+            for (int i = 0; clock.Elapsed.TotalSeconds < 8; i++)
+            {
+                Stopwatch one = Stopwatch.StartNew();
+                Circle(s, 0.03 * (i % 10), 0.03 * (i / 10), 0.008);
+                times.Add(one.Elapsed.TotalMilliseconds);
+            }
+            return Spread(times);
+        });
+        Thread.Sleep(12000);
+        Step("extrude", delegate
+        {
+            Call(doc, "ClearSelection2", true);
+            Call(s, "InsertSketch", true);
+            Need(Call(Get(doc, "FeatureManager"), "FeatureExtrusion2", true, false, false, 0, 0, 0.02, 0.0, false,
+                false, false, false, 0.0, 0.0, false, false, false, false, true, true, true, 0, 0.0, false), "the extrude");
+            Call(doc, "ShowNamedView2", "*Isometric", 7);
+            Call(doc, "ViewZoomtofit2");
+            return null;
+        });
+        Step("profile turning", delegate { return Turn(doc, 8); });
+        Thread.Sleep(12000);
+        Step("close the part", delegate { Close(doc); return null; });
+    }
+
     static object Cut(object doc, Action<object> draw)
     {
         object sketch = Get(doc, "SketchManager");
@@ -204,6 +287,14 @@ class Speed
             return true;
         }, IntPtr.Zero);
         Say("value|window|" + size.right + "x" + size.bottom);
+
+        if (args.Length > 1 && args[1] == "look")
+        {
+            Look(cad);
+            Step("ask SOLIDWORKS to quit", delegate { Call(sw, "ExitApp"); return null; });
+            Say("value|failed steps|" + failed);
+            return 0;
+        }
 
         Step("idle, nothing open", delegate { Thread.Sleep(8000); return null; });
         Step("window message", delegate
