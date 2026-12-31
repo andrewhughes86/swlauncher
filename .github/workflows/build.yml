@@ -11,6 +11,9 @@ on:
       only:
         description: Run only this job
         default: ''
+      tests:
+        description: "For mac-quick: which of scroll, open, network and trackpad to run"
+        default: network
       mac:
         description: The kind of Mac for the app
         default: macos-15
@@ -114,6 +117,60 @@ jobs:
         timeout-minutes: 10
       - run: /bin/zsh mac/test-scroll.sh
         timeout-minutes: 30
+      - name: Logs
+        if: failure()
+        run: cd ~/SolidWorksMakerMac/logs && for f in *.log; do echo "=== $f"; tail -n 25 "$f"; done
+
+  # For trying a change to Wine in minutes: gh workflow run build.yml --ref BRANCH -f only=mac-quick -f tests=network
+  # The first run prepares Wine without our patches and keeps it; later runs only build what the patches change.
+  # Not a replacement for mac-wine, which a release still needs.
+  mac-quick:
+    if: ${{ inputs.only == 'mac-quick' }}
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - id: kit
+        run: |
+          echo "version=$(sed -n 's/^KIT=//p' mac/install.sh)" >> "$GITHUB_OUTPUT"
+          sudo mkdir -p /opt/local && sudo chown "$USER" /opt/local
+      - id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/kept.tar.zst
+          key: wine-${{ steps.kit.outputs.version }}-1
+      - name: Prepare Wine without our patches
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          SWL_MIN_FREE=1 /bin/bash mac/install.sh download
+          cd ~/SolidWorksMakerMac
+          sed -i '' '/swlauncher/d' scripts/build-mac-gdi.sh
+          rm scripts/patches/swlauncher-*.patch scripts/swlauncher-*.sh
+          sudo chown root /opt/local; sudo rmdir /opt/local
+          for i in $(seq 1 20); do
+            curl -fsS -o /dev/null https://api.github.com/repos/macports/macports-base/releases/latest && break
+            sleep 120
+          done
+          /bin/zsh setup.sh < /dev/null
+          hdiutil detach /Volumes/SWWine || { sleep 10; hdiutil detach -force /Volumes/SWWine; }
+          cd ~ && du -sh SolidWorksMakerMac "Library/Application Support/SolidWorksWine" /opt/local
+          tar -cf - SolidWorksMakerMac "Library/Application Support/SolidWorksWine" -C / opt/local | zstd -T0 -3 -o ~/kept.tar.zst
+          ls -lh ~/kept.tar.zst
+      - uses: actions/cache/save@v4
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          path: ~/kept.tar.zst
+          key: wine-${{ steps.kit.outputs.version }}-1
+      - name: Unpack the kept Wine
+        if: steps.kept.outputs.cache-hit == 'true'
+        run: |
+          cd ~ && zstd -dc kept.tar.zst | tar -xpf - SolidWorksMakerMac "Library/Application Support/SolidWorksWine"
+          zstd -dc kept.tar.zst | sudo tar -xpf - -C / opt/local
+      - run: cd ~/SolidWorksMakerMac && scripts/01-storage.sh --existing
+      - if: contains(inputs.tests, 'scroll') || contains(inputs.tests, 'open') || contains(inputs.tests, 'network')
+        run: SWL_QUICK=1 SWL_TESTS="${{ inputs.tests }}" /bin/zsh mac/test-scroll.sh
+      - if: contains(inputs.tests, 'trackpad')
+        run: SWL_MIN_FREE=1 /bin/bash mac/install.sh update && /bin/zsh mac/test-trackpad.sh
       - name: Logs
         if: failure()
         run: cd ~/SolidWorksMakerMac/logs && for f in *.log; do echo "=== $f"; tail -n 25 "$f"; done

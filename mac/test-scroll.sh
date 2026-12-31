@@ -1,10 +1,14 @@
 #!/bin/zsh
 # Runs on a GitHub Mac after the kit's setup.sh: scroll-test.c and open-test.c in the patched Wine, then in a Wine
 # without our patch, then after "install.sh update" has added it, as on a Mac with an older version.
+# SWL_TESTS="scroll open network" picks tests. SWL_QUICK=1 starts from a Wine without our patches (the "mac-quick"
+# job keeps one), so it leaves out the new install.
 set -eu
 [[ "${GITHUB_ACTIONS:-}" == true ]] || { print 'This changes the installed Wine. It is only for GitHub runners.'; exit 1; }
 here="${0:A:h}"
 fail() { print "FAIL: $*"; exit 1; }
+tests=(${=SWL_TESTS:-scroll open network})
+wants() { (( $tests[(Ie)$1] )); }
 source ~/SolidWorksMakerMac/scripts/env.sh
 work="$(mktemp -d /private/tmp/scroll.XXXXXX)"
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/sldworks.exe" "$here/scroll-test.c" -lgdi32 -luser32
@@ -49,36 +53,33 @@ mkdir -p "$parts"; print x > "$parts/OPEN330SL.SLDPRT"
 printf '#!/bin/bash\nsleep 1\nprintf "0\\0000\\0%%s\\0%%s\\0" "%s" "%s/OPEN330SL.SLDPRT" > "$1"\n' "$parts" "$parts" > "$work/panel"
 chmod +x "$work/panel"
 
-[[ -f "$ROOT/.swlauncher-fixes-4" ]] || fail 'no marker after setup'
-try 'new install'
-(( net == 0 )) || fail 'panels still show stripes'
-open_file 'new install' 'error=0 opened=1'
-network 'new install'
-(( adapters > 0 && empty == 0 )) || fail 'an adapter with empty values, or none at all'
+with_fixes() { # with_fixes NAME
+    if wants scroll; then try "$1"; (( net == 0 )) || fail 'panels still show stripes'; fi
+    if wants open; then open_file "$1" 'error=0 opened=1'; fi
+    if wants network; then network "$1"; (( adapters > 0 && empty == 0 )) || fail 'an adapter with empty values, or none at all'; fi
+}
 
-for part in scroll trackpad open network; do
-    patch -R -d "$SW_BUILD_DIR/src-wine-$WINE_VERSION" -p1 -s < "$ROOT/scripts/patches/swlauncher-$part.patch"
-done
-sed -i '' '/swlauncher/d' "$ROOT/scripts/build-mac-gdi.sh"
-rm "$ROOT/.swlauncher-fixes-4" "$ROOT"/scripts/patches/swlauncher-*.patch
-for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32/wbem"; do
-    mv "$place/wbemprox.dll.stock" "$place/wbemprox.dll"
-done
-"$ROOT/scripts/build-mac-gdi.sh"
-try 'without the fix'
-(( net > 0 )) || fail 'the fix is not what makes the difference'
-open_file 'without the fix' 'error=1'
-network 'without the fix'
-(( empty > 0 )) || fail 'the test no longer sees the endless loop'
+if [[ "${SWL_QUICK:-0}" != 1 ]]; then
+    [[ -f "$ROOT/.swlauncher-fixes-4" ]] || fail 'no marker after setup'
+    with_fixes 'new install'
+    for part in scroll trackpad open network; do
+        patch -R -d "$SW_BUILD_DIR/src-wine-$WINE_VERSION" -p1 -s < "$ROOT/scripts/patches/swlauncher-$part.patch"
+    done
+    sed -i '' '/swlauncher/d' "$ROOT/scripts/build-mac-gdi.sh"
+    rm "$ROOT/.swlauncher-fixes-4" "$ROOT"/scripts/patches/swlauncher-*.patch
+    for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32/wbem"; do
+        mv "$place/wbemprox.dll.stock" "$place/wbemprox.dll"
+    done
+    "$ROOT/scripts/build-mac-gdi.sh"
+fi
+if wants scroll; then try 'without the fix'; (( net > 0 )) || fail 'the fix is not what makes the difference'; fi
+if wants open; then open_file 'without the fix' 'error=1'; fi
+if wants network; then network 'without the fix'; (( empty > 0 )) || fail 'the test no longer sees the endless loop'; fi
 
 started=$SECONDS
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update
 print "the update took $(( SECONDS - started )) seconds"
-try 'updated'
-(( net == 0 )) || fail 'panels still show stripes after the update'
-open_file 'updated' 'error=0 opened=1'
-network 'updated'
-(( adapters > 0 && empty == 0 )) || fail 'an adapter still has empty values after the update'
+with_fixes 'updated'
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update | tee "$work/again" | grep 'up to date'
 cat "$work/again"
 version="$(sed -n 's/^VERSION=//p' "$here/install.sh")"
