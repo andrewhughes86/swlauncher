@@ -69,12 +69,12 @@ sed -i '' '1i\
 ' "$kit"/scripts/{01-storage,build-shell32,build-mac-gdi}.sh
 run update
 grep -q '^page finished-9' pages-update/out.txt || fail 'the update did not end as finished'
-[ -f "$kit/.swlauncher-fixes-4" ] || fail 'the update did not run'
+[ -f "$kit/.swlauncher-fixes-5" ] || fail 'the update did not run'
 version="$(sed -n 's/^VERSION=//p' ../mac/install.sh)"
-[ "$(cat "$kit/.swlauncher-fixes-4")" = "$version" ] || fail 'the update did not write down its version'
+[ "$(cat "$kit/.swlauncher-fixes-5")" = "$version" ] || fail 'the update did not write down its version'
 grep -qE "^Fixes for Wine +none +$version\$" "$mine/install.log" || fail 'the versions are not listed'
 grep -q 'SOLIDWORKS is already installed' "$mine/install.log" && fail 'the app refused to update'
-rm -r "$HOME/Applications/SolidWorks.app" "$kit/scripts" "$kit/.swlauncher-fixes-4"
+rm -r "$HOME/Applications/SolidWorks.app" "$kit/scripts" "$kit/.swlauncher-fixes-5"
 mv "$HOME/real-scripts" "$kit/scripts"
 
 # The kit's real installer, up to its first question.

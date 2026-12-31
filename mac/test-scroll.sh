@@ -1,13 +1,13 @@
 #!/bin/zsh
 # Runs on a GitHub Mac after the kit's setup.sh: scroll-test.c and open-test.c in the patched Wine, then in a Wine
 # without our patch, then after "install.sh update" has added it, as on a Mac with an older version.
-# SWL_TESTS="scroll open network" picks tests. SWL_QUICK=1 starts from a Wine without our patches (the "mac-quick"
+# SWL_TESTS="scroll open network windows" picks tests. SWL_QUICK=1 starts from a Wine without our patches (the "mac-quick"
 # job keeps one), so it leaves out the new install.
 set -eu
 [[ "${GITHUB_ACTIONS:-}" == true ]] || { print 'This changes the installed Wine. It is only for GitHub runners.'; exit 1; }
 here="${0:A:h}"
 fail() { print "FAIL: $*"; exit 1; }
-tests=(${=SWL_TESTS:-scroll open network})
+tests=(${=SWL_TESTS:-scroll open network windows})
 wants() { (( $tests[(Ie)$1] )); }
 source ~/SolidWorksMakerMac/scripts/env.sh
 work="$(mktemp -d /private/tmp/scroll.XXXXXX)"
@@ -45,6 +45,19 @@ network() { # network NAME: sets adapters and empty
     [[ "$line" =~ '^adapters=([0-9]+) empty=([0-9]+)$' ]] || fail 'the network test did not run'
     adapters=$match[1] empty=$match[2]
 }
+windows() { # windows NAME: sets walk, wrong and lookup
+    wine "$work/windows/sldworks.exe" > "$work/out" 2> "$work/err" & local app=$!
+    for _ in {1..120}; do kill -0 $app 2>/dev/null || break; sleep 1; done
+    kill $app 2>/dev/null || true
+    wineserver -k || true; wineserver -w
+    local line="$(tr -d '\r' < "$work/out")"
+    print "$1, windows: $line"; tr -d '\r' < "$work/err" | grep -v ':fixme:' | tail -15 | sed 's/^/    /'
+    [[ "$line" =~ '^walk=([0-9]+) wrong=([0-9]+) network=([0-9]+)$' ]] || fail 'the windows test did not run'
+    walk=$match[1] wrong=$match[2] lookup=$match[3]
+    (( wrong == 0 )) || fail 'wrong neighbours'
+}
+mkdir "$work/windows"
+"$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/windows/sldworks.exe" "$here/window-test.c" -lole32 -luser32
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/network-test.exe" "$here/network-test.c" -lole32 -loleaut32 -lwbemuuid
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/open-test.exe" "$here/open-test.c" -lole32 -luuid -lshell32 -luser32
 parts="$WINEPREFIX/drive_c/parts"
@@ -57,29 +70,38 @@ with_fixes() { # with_fixes NAME
     if wants scroll; then try "$1"; (( net == 0 )) || fail 'panels still show stripes'; fi
     if wants open; then open_file "$1" 'error=0 opened=1'; fi
     if wants network; then network "$1"; (( adapters > 0 && empty == 0 )) || fail 'an adapter with empty values, or none at all'; fi
+    if wants windows; then windows "$1"; fi
 }
 
 if [[ "${SWL_QUICK:-0}" != 1 ]]; then
-    [[ -f "$ROOT/.swlauncher-fixes-4" ]] || fail 'no marker after setup'
+    [[ -f "$ROOT/.swlauncher-fixes-5" ]] || fail 'no marker after setup'
     with_fixes 'new install'
-    for part in scroll trackpad open network; do
+    for part in scroll trackpad open network windows netlist; do
         patch -R -d "$SW_BUILD_DIR/src-wine-$WINE_VERSION" -p1 -s < "$ROOT/scripts/patches/swlauncher-$part.patch"
     done
     sed -i '' '/swlauncher/d' "$ROOT/scripts/build-mac-gdi.sh"
-    rm "$ROOT/.swlauncher-fixes-4" "$ROOT"/scripts/patches/swlauncher-*.patch
+    rm "$ROOT/.swlauncher-fixes-5" "$ROOT"/scripts/patches/swlauncher-*.patch
     for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32/wbem"; do
         mv "$place/wbemprox.dll.stock" "$place/wbemprox.dll"
+    done
+    for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32"; do
+        mv "$place/netprofm.dll.stock" "$place/netprofm.dll"
     done
     "$ROOT/scripts/build-mac-gdi.sh"
 fi
 if wants scroll; then try 'without the fix'; (( net > 0 )) || fail 'the fix is not what makes the difference'; fi
 if wants open; then open_file 'without the fix' 'error=1'; fi
 if wants network; then network 'without the fix'; (( empty > 0 )) || fail 'the test no longer sees the endless loop'; fi
+if wants windows; then windows 'without the fix'; slow_walk=$walk slow_lookup=$lookup; fi
 
 started=$SECONDS
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update
 print "the update took $(( SECONDS - started )) seconds"
 with_fixes 'updated'
+if wants windows; then
+    (( walk * 2 < slow_walk )) || fail 'walking through the windows is not quicker'
+    (( lookup * 2 < slow_lookup )) || fail 'asking for the network is not quicker'
+fi
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update | tee "$work/again" | grep 'up to date'
 cat "$work/again"
 version="$(sed -n 's/^VERSION=//p' "$here/install.sh")"

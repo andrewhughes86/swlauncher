@@ -108,14 +108,14 @@ final class Model: ObservableObject {
     /// The version whose fixes are built into Wine; the same rules as fixes_version in install.sh.
     var fixesVersion: String {
         func file(_ name: String) -> String? { try? String(contentsOf: kit.appendingPathComponent(name), encoding: .utf8) }
-        if let text = (file(".swlauncher-fixes-4") ?? file(".swlauncher-fixes-3") ?? file(".swlauncher-fixes-2"))?.trimmingCharacters(in: .whitespacesAndNewlines) { return text.isEmpty ? "0.5.0" : text }
+        if let text = (file(".swlauncher-fixes-5") ?? file(".swlauncher-fixes-4") ?? file(".swlauncher-fixes-3") ?? file(".swlauncher-fixes-2"))?.trimmingCharacters(in: .whitespacesAndNewlines) { return text.isEmpty ? "0.5.0" : text }
         return file(".swlauncher-scroll") != nil ? "0.4.0" : "none"
     }
 
     /// install.sh leaves these files: the first when it made the folder, the second when its fixes are built in.
     var updateReady: Bool {
         installed && FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher").path)
-            && !FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher-fixes-4").path)
+            && !FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher-fixes-5").path)
     }
 
     private let script = Bundle.main.path(forResource: "install", ofType: "sh") ?? ""

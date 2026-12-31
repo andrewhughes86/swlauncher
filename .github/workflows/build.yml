@@ -12,7 +12,7 @@ on:
         description: Run only this job
         default: ''
       tests:
-        description: "For mac-quick: which of scroll, open, network and trackpad to run"
+        description: "For mac-quick: which of scroll, open, network, windows and trackpad to run"
         default: network
       mac:
         description: The kind of Mac for the app
@@ -167,7 +167,7 @@ jobs:
           cd ~ && zstd -dc kept.tar.zst | tar -xpf - SolidWorksMakerMac "Library/Application Support/SolidWorksWine"
           zstd -dc kept.tar.zst | sudo tar -xpf - -C / opt/local
       - run: cd ~/SolidWorksMakerMac && scripts/01-storage.sh --existing
-      - if: contains(inputs.tests, 'scroll') || contains(inputs.tests, 'open') || contains(inputs.tests, 'network')
+      - if: contains(inputs.tests, 'scroll') || contains(inputs.tests, 'open') || contains(inputs.tests, 'network') || contains(inputs.tests, 'windows')
         run: SWL_QUICK=1 SWL_TESTS="${{ inputs.tests }}" /bin/zsh mac/test-scroll.sh
       - if: contains(inputs.tests, 'trackpad')
         run: SWL_MIN_FREE=1 /bin/bash mac/install.sh update && /bin/zsh mac/test-trackpad.sh

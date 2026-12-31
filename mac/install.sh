@@ -15,7 +15,7 @@
 # Written for the bash 3.2 that macOS ships.
 set -u
 
-VERSION=0.6.0
+VERSION=0.6.1
 KIT=v0.5.22
 KIT_SHA=8b8923e36c8909c232f9384e4d9b5046b8745ccf7ee1231cee029a08c1197876
 KIT_URL="https://github.com/lazy-jubei/solidworks-maker-mac/releases/download/$KIT/solidworks-maker-mac-$KIT.tar.gz"
@@ -29,7 +29,7 @@ SETUP="$HOME/Applications/SOLIDWORKS Setup.app"
 RELEASE=https://github.com/andrewhughes86/swlauncher/releases/latest/download
 BUTTON="$HOME/Desktop/Send SOLIDWORKS Report.command"
 VOLUME=/Volumes/SWWine
-FIXED="$ROOT/.swlauncher-fixes-4" # made when the fixes below are built in; Setup.swift looks for it
+FIXED="$ROOT/.swlauncher-fixes-5" # made when the fixes below are built in; Setup.swift looks for it
 FIREFOX=
 for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
     if [ -z "$FIREFOX" ] && [ -x "$app/Contents/MacOS/firefox" ]; then FIREFOX="$app"; fi
@@ -53,6 +53,7 @@ setup_version() { plist_version "$SETUP" || say 'not installed'; }
 # The version whose fixes are built into Wine. The first ones did not write their number down.
 fixes_version() {
     if [ -s "$FIXED" ]; then cat "$FIXED"
+    elif [ -s "$ROOT/.swlauncher-fixes-4" ]; then cat "$ROOT/.swlauncher-fixes-4"
     elif [ -s "$ROOT/.swlauncher-fixes-3" ]; then cat "$ROOT/.swlauncher-fixes-3"
     elif [ -s "$ROOT/.swlauncher-fixes-2" ]; then cat "$ROOT/.swlauncher-fixes-2"
     elif [ -f "$ROOT/.swlauncher-fixes-2" ]; then say 0.5.0
@@ -301,20 +302,359 @@ PATCH
          rec->mac_address          = get_mac_address( aa->PhysicalAddress, aa->PhysicalAddressLength );
          rec->settingid            = get_settingid( rec->index );
 PATCH
-    # The kit does not build this DLL. The copy in the prefix has to match the one of Wine.
+    # Turning a part: SOLIDWORKS asks for the neighbours of every window, and for the network, at each picture.
+    cat > "$ROOT/scripts/patches/swlauncher-windows.patch" <<'PATCH' || stop 'could not add the fix for the window lookups.'
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -3023,6 +3023,7 @@
+             else buffer_size = reply->total;
+         }
+         SERVER_END_REQ;
++        if (!res) swlauncher_tree_changed();
+ 
+         if (res)
+         {
+@@ -3818,6 +3819,7 @@
+         reply_size = wine_server_reply_size( reply );
+     }
+     SERVER_END_REQ;
++    swlauncher_tree_changed();
+     if (!status && reply_size)
+         unpack_reply( info->hwnd, info->msg, info->wparam, info->lparam, reply_data, reply_size );
+ 
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -288,6 +288,7 @@
+ extern UINT get_window_dpi_awareness_context( HWND hwnd );
+ extern MINMAXINFO get_min_max_info( HWND hwnd );
+ extern HWND get_window_relative( HWND hwnd, UINT rel );
++extern void swlauncher_tree_changed(void);
+ extern DWORD get_window_thread( HWND hwnd, DWORD *process );
+ extern HWND is_current_process_window( HWND hwnd );
+ extern HWND is_current_thread_window( HWND hwnd );
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -767,6 +767,7 @@
+     }
+     SERVER_END_REQ;
+     release_win_ptr( win );
++    swlauncher_tree_changed();
+     if (!ret) return 0;
+ 
+     if (old_foreign_surface)
+@@ -806,6 +807,163 @@
+ }
+ 
+ /* see GetWindow */
++/* SOLIDWORKS walks through all of its windows, about 800, whenever it is idle and after every picture it
++ * draws, and asks the server twice for each one. Read the tree below a top-level window once instead. It is
++ * good for 5 ms, and only until this process moves a window in the tree or receives a message, so changes by
++ * other processes are seen as soon as this one could know about them. */
++#define SWLAUNCHER_TREE_TIME 5000000
++
++struct swlauncher_node
++{
++    unsigned int serial;                /* snapshot that this belongs to */
++    HWND         hwnd, next, prev, child, last;
++};
++
++static struct swlauncher_node swlauncher_nodes[MAX_USER_HANDLES];
++static pthread_mutex_t swlauncher_tree_lock = PTHREAD_MUTEX_INITIALIZER;
++static LONG swlauncher_tree_changes;
++
++void swlauncher_tree_changed(void)
++{
++    InterlockedIncrement( &swlauncher_tree_changes );
++}
++
++static BOOL is_swlauncher_tree_process(void)
++{
++    static int wanted = -1;
++
++    if (wanted == -1)
++    {
++        const WCHAR *image = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
++        const WCHAR *basename = image ? wcsrchr( image, '\\' ) : NULL;
++        wanted = image && !wcsicmp( basename ? basename + 1 : image, u"sldworks.exe" );
++    }
++    return wanted;
++}
++
++static struct swlauncher_node *get_swlauncher_node( HWND hwnd, unsigned int serial )
++{
++    WORD index = USER_HANDLE_TO_INDEX( hwnd );
++
++    if (index >= MAX_USER_HANDLES || swlauncher_nodes[index].serial != serial ||
++        swlauncher_nodes[index].hwnd != hwnd) return NULL;
++    return &swlauncher_nodes[index];
++}
++
++/* the lock must be held; the list has parents before their children, and siblings in their order */
++static BOOL read_swlauncher_tree( HWND root, unsigned int serial )
++{
++    static HWND list[4096];
++    struct swlauncher_node *node, *parent;
++    ULONG i, size;
++    WND *win;
++
++    if (NtUserBuildHwndList( 0, root, TRUE, TRUE, 0, ARRAY_SIZE(list), list, &size )) return FALSE;
++
++    node = &swlauncher_nodes[USER_HANDLE_TO_INDEX( root )];
++    memset( node, 0, sizeof(*node) );
++    node->hwnd = root;
++    node->serial = serial;
++
++    for (i = 0; i + 1 < size; i++)
++    {
++        HWND hwnd = list[i], parent_hwnd = 0;
++
++        if (USER_HANDLE_TO_INDEX( hwnd ) >= MAX_USER_HANDLES) return FALSE;
++        if (!(win = get_win_ptr( hwnd )) || win == WND_DESKTOP) return FALSE;
++        if (win != WND_OTHER_PROCESS)
++        {
++            parent_hwnd = win->parent;
++            release_win_ptr( win );
++        }
++        else parent_hwnd = NtUserGetAncestor( hwnd, GA_PARENT );
++
++        if (!(parent = get_swlauncher_node( parent_hwnd, serial ))) return FALSE;
++        node = &swlauncher_nodes[USER_HANDLE_TO_INDEX( hwnd )];
++        memset( node, 0, sizeof(*node) );
++        node->hwnd = hwnd;
++        node->prev = parent->last;
++        node->serial = serial;
++        if (!parent->last) parent->child = hwnd;
++        else get_swlauncher_node( parent->last, serial )->next = hwnd;
++        parent->last = hwnd;
++    }
++    return TRUE;
++}
++
++/* returns FALSE if the server has to be asked */
++static BOOL get_swlauncher_relative( HWND hwnd, UINT rel, HWND *ret )
++{
++    static unsigned int serial, asked, answered;
++    static LONG changes;
++    static ULONGLONG expires;
++    static BOOL valid;
++    struct swlauncher_node *node;
++    struct timespec now;
++    ULONGLONG time;
++    BOOL found = FALSE;
++    LONG current;
++    HWND root;
++
++    if (rel != GW_HWNDNEXT && rel != GW_HWNDPREV && rel != GW_CHILD) return FALSE;
++    if (!is_swlauncher_tree_process()) return FALSE;
++    if (pthread_mutex_trylock( &swlauncher_tree_lock )) return FALSE;
++
++    clock_gettime( CLOCK_MONOTONIC, &now );
++    time = now.tv_sec * (ULONGLONG)1000000000 + now.tv_nsec;
++    current = ReadAcquire( &swlauncher_tree_changes );
++
++    if (current != changes)
++    {
++        changes = current;
++        valid = FALSE;
++        asked = 0;
++    }
++    else if (time >= expires)
++    {
++        /* go on at once if the last one was worth it */
++        if (valid) asked = answered >= 16 ? 8 : 0;
++        valid = FALSE;
++    }
++
++    if (!valid || !get_swlauncher_node( hwnd, serial ))
++    {
++        /* a single question is quicker without this */
++        if (++asked <= 8) goto done;
++        asked = 0;
++        valid = FALSE;
++        if (!(root = NtUserGetAncestor( hwnd, GA_ROOT )) || root == get_desktop_window()) goto done;
++        if (USER_HANDLE_TO_INDEX( root ) >= MAX_USER_HANDLES) goto done;
++        if (!++serial) ++serial;
++        if (!read_swlauncher_tree( root, serial )) goto done;
++        if (ReadAcquire( &swlauncher_tree_changes ) != current) goto done;
++        answered = 0;
++        expires = time + SWLAUNCHER_TREE_TIME;
++        valid = TRUE;
++    }
++
++    if (!(node = get_swlauncher_node( hwnd, serial ))) goto done;
++    /* the siblings of a top-level window belong to everyone */
++    if (rel != GW_CHILD && !node->prev && !node->next)
++    {
++        WND *win = get_win_ptr( hwnd );
++        HWND parent = 0;
++        if (win && win != WND_DESKTOP && win != WND_OTHER_PROCESS)
++        {
++            parent = win->parent;
++            release_win_ptr( win );
++        }
++        if (!parent || !get_swlauncher_node( parent, serial )) goto done;
++    }
++    *ret = rel == GW_CHILD ? node->child : rel == GW_HWNDNEXT ? node->next : node->prev;
++    answered++;
++    found = TRUE;
++
++done:
++    pthread_mutex_unlock( &swlauncher_tree_lock );
++    return found;
++}
++
+ HWND get_window_relative( HWND hwnd, UINT rel )
+ {
+     HWND retval = 0;
+@@ -849,6 +1007,8 @@
+         /* else fall through to server call */
+     }
+ 
++    if (get_swlauncher_relative( hwnd, rel, &retval )) return retval;
++
+     SERVER_START_REQ( get_window_tree )
+     {
+         req->handle = wine_server_user_handle( hwnd );
+@@ -2386,6 +2546,7 @@
+         }
+     }
+     SERVER_END_REQ;
++    if (!(swp_flags & SWP_NOZORDER)) swlauncher_tree_changed();
+ 
+     if (ret)
+     {
+@@ -5488,6 +5649,7 @@
+         }
+         SERVER_END_REQ;
+         user_unlock();
++        swlauncher_tree_changed();
+         if (win->foreign_surface)
+         {
+             register_window_surface( win->foreign_surface, NULL );
+@@ -5538,6 +5700,7 @@
+         wine_server_call( req );
+     }
+     SERVER_END_REQ;
++    swlauncher_tree_changed();
+ 
+     send_message( hwnd, WM_NCDESTROY, 0, 0 );
+ 
+@@ -5792,6 +5955,7 @@
+         SERVER_END_REQ;
+     }
+     user_unlock();
++    swlauncher_tree_changed();
+ 
+     release_opengl_drawables( &drawables );
+ 
+PATCH
+    cat > "$ROOT/scripts/patches/swlauncher-netlist.patch" <<'PATCH' || stop 'could not add the fix for the network lookups.'
+--- a/dlls/netprofm/list.c
++++ b/dlls/netprofm/list.c
+@@ -1841,31 +1841,66 @@
+     return FALSE;
+ }
+ 
++/* SOLIDWORKS makes a new list whenever it is idle and after every picture it draws. Asking the system about
++ * every adapter takes milliseconds, so use the answer for a few seconds. */
++#define ADAPTERS_TIME 3000
++
++static SRWLOCK adapters_lock = SRWLOCK_INIT;
++
++static IP_ADAPTER_ADDRESSES *get_recent_adapters( GUID **ret_ids )
++{
++    static IP_ADAPTER_ADDRESSES *adapters;
++    static GUID *ids;
++    static ULONGLONG time;
++    IP_ADAPTER_ADDRESSES *aa;
++    unsigned int count = 0;
++    NET_LUID luid;
++
++    if (!adapters || GetTickCount64() - time >= ADAPTERS_TIME)
++    {
++        free( adapters );
++        free( ids );
++        ids = NULL;
++        if (!(adapters = get_network_adapters())) return NULL;
++        for (aa = adapters; aa; aa = aa->Next) count++;
++        if (!(ids = calloc( count, sizeof(*ids) )))
++        {
++            free( adapters );
++            return adapters = NULL;
++        }
++        for (aa = adapters, count = 0; aa; aa = aa->Next, count++)
++        {
++            ConvertInterfaceIndexToLuid( aa->IfIndex, &luid );
++            ConvertInterfaceLuidToGuid( &luid, &ids[count] );
++        }
++        time = GetTickCount64();
++    }
++    *ret_ids = ids;
++    return adapters;
++}
++
+ static void init_networks( struct list_manager *mgr )
+ {
+     BOOL has_local, has_global;
+     IP_ADAPTER_ADDRESSES *buf, *aa;
+-    GUID id;
++    GUID id, *ids;
+ 
+     FIXME( "no support for detecting network changes\n" );
+ 
+     list_init( &mgr->networks );
+     list_init( &mgr->connections );
+ 
+-    if (!(buf = get_network_adapters())) return;
++    AcquireSRWLockExclusive( &adapters_lock );
++    if (!(buf = get_recent_adapters( &ids ))) goto done;
+ 
+-    memset( &id, 0, sizeof(id) );
+-    for (aa = buf; aa; aa = aa->Next)
++    for (aa = buf; aa; aa = aa->Next, ids++)
+     {
+         struct network *network;
+         struct connection *connection;
+-        NET_LUID luid;
+ 
++        id = *ids;
+         if (!wcscmp( aa->FriendlyName, L"lo" )) continue;
+ 
+-        ConvertInterfaceIndexToLuid(aa->IfIndex, &luid);
+-        ConvertInterfaceLuidToGuid(&luid, &id);
+-
+         /* assume a one-to-one mapping between networks and connections */
+         if (!(network = create_network( &id ))) goto done;
+         if (!(connection = create_connection( &id )))
+@@ -1906,7 +1941,7 @@
+     }
+ 
+ done:
+-    free( buf );
++    ReleaseSRWLockExclusive( &adapters_lock );
+ }
+ 
+ HRESULT list_manager_create( void **obj )
+PATCH
+    # The kit does not build these DLLs. The copies in the prefix have to match the ones of Wine.
     cat > "$ROOT/scripts/swlauncher-network.sh" <<'BUILD' && chmod +x "$ROOT/scripts/swlauncher-network.sh" || stop 'could not add the network fix.'
 #!/bin/zsh
-# Written by swlauncher, run by build-mac-gdi.sh: builds and installs wbemprox.dll.
+# Written by swlauncher, run by build-mac-gdi.sh: builds and installs wbemprox.dll and netprofm.dll.
 set -eu
 source "${0:A:h}/env.sh"
 export PATH="$(sw_build_path "$(sw_mingw_bin)")" TMPDIR="$SW_BUILD_DIR/tmp"
-dll=dlls/wbemprox/x86_64-windows/wbemprox.dll
-sw_native_build make -C "$1" -j"$(/usr/sbin/sysctl -n hw.ncpu)" "$dll" >> "$ROOT/logs/winemac-gdi-build.log" 2>&1
-for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32/wbem"; do
-    [[ ! -f "$place/wbemprox.dll" || -f "$place/wbemprox.dll.stock" ]] || cp "$place/wbemprox.dll" "$place/wbemprox.dll.stock"
-    cp "$1/$dll" "$place/wbemprox.dll.new"
-    mv "$place/wbemprox.dll.new" "$place/wbemprox.dll"
-done
+dlls=(dlls/wbemprox/x86_64-windows/wbemprox.dll dlls/netprofm/x86_64-windows/netprofm.dll)
+sw_native_build make -C "$1" -j"$(/usr/sbin/sysctl -n hw.ncpu)" $dlls >> "$ROOT/logs/winemac-gdi-build.log" 2>&1
+lib="$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" system="$WINEPREFIX/drive_c/windows/system32"
+install_dll() { # install_dll BUILT PLACE
+    [[ ! -f "$2" || -f "$2.stock" ]] || cp "$2" "$2.stock"
+    cp "$1" "$2.new"
+    mv "$2.new" "$2"
+}
+install_dll "$1/$dlls[1]" "$lib/wbemprox.dll"
+install_dll "$1/$dlls[1]" "$system/wbem/wbemprox.dll"
+install_dll "$1/$dlls[2]" "$lib/netprofm.dll"
+install_dll "$1/$dlls[2]" "$system/netprofm.dll"
 BUILD
     # After the kit's own patches to the same files, and before it compiles. Lines of older versions go.
     awk '/swlauncher/ {next}
@@ -323,12 +663,14 @@ BUILD
             print "grep -q swlauncher_trackpad \"$SRC/dlls/winemac.drv/cocoa_app.m\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-trackpad.patch\""
             print "grep -q \"Report the first type before the folder\" \"$SRC/dlls/comdlg32/itemdlg.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-open.patch\""
             print "grep -q \"Only adapters in use\" \"$SRC/dlls/wbemprox/builtin.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-network.patch\""
+            print "grep -q swlauncher_tree_changed \"$SRC/dlls/win32u/window.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-windows.patch\""
+            print "grep -q get_recent_adapters \"$SRC/dlls/netprofm/list.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-netlist.patch\""
             found = 1
         }
         {print}
         END {if (!found) exit 1
             print "\"$ROOT/scripts/swlauncher-network.sh\" \"$OBJ\""
-            print "print " version " > \"$ROOT/.swlauncher-fixes-4\""}' version="$VERSION" \
+            print "print " version " > \"$ROOT/.swlauncher-fixes-5\""}' version="$VERSION" \
         "$build" > "$build.new" && cat "$build.new" > "$build" && rm "$build.new" || stop 'could not add the fixes.'
 }
 
@@ -360,8 +702,8 @@ update() {
         stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
     fi
     [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
-    say "Updated the fixes for Wine: $before -> $(fixes_version). SOLIDWORKS no longer keeps the processor busy while it does nothing."
-    emit finished "Updated to version $(fixes_version). SOLIDWORKS no longer keeps the processor busy while it does nothing."
+    say "Updated the fixes for Wine: $before -> $(fixes_version). Parts should turn more smoothly."
+    emit finished "Updated to version $(fixes_version). Parts should turn more smoothly."
 }
 
 # The kit downloads a Chrome of its own for the sign-in. Use the installed Firefox instead, in a

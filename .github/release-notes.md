@@ -1,4 +1,6 @@
-**New in 0.6.0, for the Mac:** SOLIDWORKS no longer keeps a processor core busy while it does nothing. It asked Wine about the network adapters of the Mac and never got past the ones without an address. To update, quit SOLIDWORKS and SOLIDWORKS Setup, paste the Terminal line below, and click **Update**. There is also a [speed test](https://github.com/andrewhughes86/swlauncher/tree/main/mac/speed).
+**New in 0.6.1, for the Mac:** parts and assemblies should turn more smoothly. After every picture SOLIDWORKS asks Wine about each of its 800 or so windows and about the network, and Wine now answers both much faster. To update, quit SOLIDWORKS and SOLIDWORKS Setup, paste the Terminal line below, and click **Update**.
+
+**New in 0.6.0, for the Mac:** SOLIDWORKS no longer keeps a processor core busy while it does nothing. It asked Wine about the network adapters of the Mac and never got past the ones without an address. There is also a [speed test](https://github.com/andrewhughes86/swlauncher/tree/main/mac/speed).
 
 **New in 0.5.2, for Linux and Mac:** File > Open works. Before, SOLIDWORKS said "Invalid parameter." and did not open the file.
 
