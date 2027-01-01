@@ -55,6 +55,7 @@ let launchNotes = [
     Note(title: "Starting takes a minute or more", body: "Click once, then wait. The log below shows what it is doing."),
     Note(title: "Keep the right icon in the Dock", body: "While SOLIDWORKS runs, the Dock shows an icon that cannot start it later. Click Show in Finder and drag that SolidWorks app into the Dock instead."),
     Note(title: "Sign in when asked", body: "Dassault's sign-in window can hide behind others. Press Control-Up to see all windows."),
+    Note(title: "It hangs, or does not open again", body: "Click Force Quit SOLIDWORKS. It ends SOLIDWORKS and the parts that can stay behind after you close it. Save first if you still can."),
     Note(title: "License error 20", body: "The wrong edition is installed. It has to be XWB, 3DEXPERIENCE SOLIDWORKS Professional."),
 ]
 
@@ -97,6 +98,8 @@ final class Model: ObservableObject {
     @Published var report: String?
     @Published var installed = FileManager.default.fileExists(atPath: solidworks.path)
     @Published var updating = false
+    @Published var forcing = false
+    @Published var forced = "" // what the last Force Quit said
     @Published var trackpad = (try? String(contentsOf: trackpadFile, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 25 {
         didSet {
             try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -342,9 +345,45 @@ final class Model: ObservableObject {
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0
             followed[url] = size
         }
+        forced = ""
         append("Opening SOLIDWORKS")
         NSWorkspace.shared.openApplication(at: solidworks, configuration: .init()) { [weak self] _, error in
             if let error { DispatchQueue.main.async { self?.append("It did not open: \(error.localizedDescription)") } }
+        }
+    }
+
+    /// Ends a SOLIDWORKS that hangs, and the parts that stay behind and keep it from opening again.
+    func forceQuit() {
+        guard !forcing, !running else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Force SOLIDWORKS to quit?"
+        alert.informativeText = "Changes you have not saved are lost. If SOLIDWORKS is still open, it may also say for up to 20 minutes that there is no licence, because it cannot hand it back."
+        let quit = alert.addButton(withTitle: "Force Quit")
+        quit.hasDestructiveAction = true
+        quit.keyEquivalent = "" // Return must not do this by accident
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [script, "force-quit"]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = out
+        p.standardError = out
+        (forcing, forced) = (true, "")
+        do { try p.run() } catch {
+            (forcing, forced) = (false, "It did not work: \(error.localizedDescription)")
+            return
+        }
+        DispatchQueue.global().async { [weak self] in
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let lines = text.split(separator: "\n").map(String.init)
+            DispatchQueue.main.async {
+                lines.forEach { self?.append($0) }
+                self?.forced = lines.last ?? ""
+                self?.forcing = false
+            }
         }
     }
 
@@ -468,11 +507,7 @@ struct ContentView: View {
                 card("There is an update for Wine: \(model.fixesVersion) \u{2192} \(version)", "SOLIDWORKS no longer keeps the processor busy while it does nothing. The update also has the earlier fixes, if you do not have them yet. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
                 Button("Update") { model.start() }
             }
-            HStack {
-                primary("Open SOLIDWORKS") { model.openSolidworks() }
-                finderButton
-                reportButton
-            }
+            tiles
             if !model.updateReady { trackpad }
             notes(launchNotes)
         } else {
@@ -550,9 +585,23 @@ struct ContentView: View {
         case let .finished(body):
             Label(model.updating ? "Update is done" : "Setup is done", systemImage: "checkmark.seal.fill").font(.title.bold()).foregroundStyle(.green)
             text(body)
-            HStack { Button("Open SOLIDWORKS") { model.openSolidworks() }; finderButton; reportButton }
+            tiles
             trackpad
             notes(launchNotes)
+        }
+    }
+
+    private var tiles: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                Button { model.openSolidworks() } label: { Label("Open\nSOLIDWORKS", systemImage: "play.fill") }
+                    .buttonStyle(Tile(color: .accentColor)).keyboardShortcut(.defaultAction)
+                Button { model.forceQuit() } label: { Label(model.forcing ? "Closing\nSOLIDWORKS" : "Force Quit\nSOLIDWORKS", systemImage: "xmark.octagon.fill") }
+                    .buttonStyle(Tile(color: .red))
+                VStack(alignment: .leading, spacing: 8) { finderButton; reportButton }
+            }
+            .disabled(model.forcing || model.running)
+            if !model.forced.isEmpty { text(model.forced).foregroundStyle(.secondary) }
         }
     }
 
@@ -587,6 +636,38 @@ struct ContentView: View {
         }
         .padding(12).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(nsColor: .separatorColor)))
+    }
+}
+
+/// A large, almost square button: the symbol above two lines of text.
+struct Tile: ButtonStyle {
+    let color: Color
+
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View { Face(configuration: configuration, color: color) }
+
+    private struct Face: View {
+        let configuration: ButtonStyleConfiguration
+        let color: Color
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            configuration.label.labelStyle(Stacked())
+                .foregroundStyle(.white)
+                .frame(width: 124, height: 108)
+                .background(color, in: RoundedRectangle(cornerRadius: 14))
+                .brightness(configuration.isPressed ? -0.12 : 0)
+                .opacity(enabled ? 1 : 0.45)
+                .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    private struct Stacked: LabelStyle {
+        func makeBody(configuration: LabelStyleConfiguration) -> some View {
+            VStack(spacing: 9) {
+                configuration.icon.font(.system(size: 28))
+                configuration.title.font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
+            }
+        }
     }
 }
 

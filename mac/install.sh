@@ -10,6 +10,7 @@
 #   install.sh version    list the installed and the new version
 #   install.sh check      only look at this Mac, change nothing
 #   install.sh download   only download and unpack
+#   install.sh force-quit end a SOLIDWORKS that hangs, and everything that belongs to it
 #   install.sh report     prepare a report and open the page to paste it into
 #
 # Written for the bash 3.2 that macOS ships.
@@ -987,6 +988,54 @@ update() {
     emit finished "Updated to version $(fixes_version). Parts should turn more smoothly."
 }
 
+# End SOLIDWORKS without asking it. After its window closes, parts of it can hang, and the launcher
+# refuses to open it again until they are gone. Only three kinds of programs are ended: those of the
+# SolidWorks app, those of Wine's server for SOLIDWORKS, and those that run from this copy of Wine.
+# Another Wine, CrossOver and everything else on the Mac stay as they are.
+force_quit() {
+    [ -d "$APP" ] && [ -f "$ROOT/scripts/env.sh" ] || stop 'SOLIDWORKS is not installed here.'
+    local places wine prefix left round ended=0 waited server
+    places="$(PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/zsh -c 'source "$1/scripts/env.sh" && print -r -- "${WINE_APP:A}" && print -r -- "${WINEPREFIX:A}"' places "$ROOT" < /dev/null)" \
+        || stop 'could not find the Wine that runs SOLIDWORKS. Restart the Mac instead.'
+    wine="$(printf '%s\n' "$places" | sed -n 1p)/Contents/Resources/wine"
+    prefix="$(printf '%s\n' "$places" | sed -n 2p)"
+    case "$wine" in /?*/Contents/Resources/wine) ;; *) stop 'could not find the Wine that runs SOLIDWORKS. Restart the Mac instead.' ;; esac
+    say 'Closing SOLIDWORKS'
+
+    parts() { # the process numbers, one on each line
+        { ps -xww -o pid= -o args= | SWL_PLACE="$APP/Contents/" awk 'index($0, ENVIRON["SWL_PLACE"]) {print $1}'
+          lsof -nP -u "$(id -u)" -Fpn 2>/dev/null | SWL_PLACE="$wine/" awk '
+            /^p/ {pid = substr($0, 2); next}
+            /^n/ && index($0, ENVIRON["SWL_PLACE"]) == 2 {print pid}'
+        } | sort -un
+    }
+
+    for round in 1 2 3 4 5 6; do
+        left="$(parts)"
+        [ -n "$left" ] || break
+        [ "$round" != 1 ] || ended="$(printf '%s\n' "$left" | wc -l | tr -d ' ')"
+        # The launcher first: it would wait for the rest, or start some of it again.
+        ps -xww -o pid= -o args= | SWL_PLACE="$APP/Contents/" awk 'index($0, ENVIRON["SWL_PLACE"]) {print $1}' | xargs kill -9 2>/dev/null
+        if [ "$round" = 1 ] && [ -x "$wine/bin/wineserver" ]; then
+            WINEPREFIX="$prefix" "$wine/bin/wineserver" -k > /dev/null 2>&1 < /dev/null &
+            disown
+            server=$! waited=0
+            while kill -0 "$server" 2>/dev/null && [ "$waited" -lt 10 ]; do sleep 0.5; waited=$((waited + 1)); done
+            kill -9 "$server" 2>/dev/null
+            left="$(parts)"
+        fi
+        [ -z "$left" ] || printf '%s\n' "$left" | xargs kill -9 2>/dev/null
+        sleep 0.5
+    done
+    left="$(parts)"
+    if [ -n "$left" ]; then
+        ps -o pid= -o stat= -o comm= -p "$(printf '%s\n' "$left" | paste -sd , -)"
+        stop 'macOS could not end the parts listed above. Restart the Mac, then open SOLIDWORKS again.'
+    fi
+    if [ "$ended" = 0 ]; then say 'Nothing of SOLIDWORKS was running. You can open it.'
+    else say "SOLIDWORKS is closed ($ended parts ended). You can open it again."; fi
+}
+
 # The kit downloads a Chrome of its own for the sign-in. Use the installed Firefox instead, in a
 # separate profile that says it is on Windows; otherwise the site does not offer the downloads.
 use_firefox() {
@@ -1266,6 +1315,7 @@ case "${1:-app}" in
     version|--version) versions ;;
     check) check ;;
     download) check; download; say "Unpacked in $ROOT" ;;
+    force-quit) force_quit ;;
     report) [ "$(uname -s)" = Darwin ] || stop 'this script is for macOS.'; report ;;
-    *) say 'Usage: install.sh [terminal|update|version|check|download|report]'; exit 2 ;;
+    *) say 'Usage: install.sh [terminal|update|version|check|download|force-quit|report]'; exit 2 ;;
 esac
