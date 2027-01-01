@@ -99,7 +99,8 @@ final class Model: ObservableObject {
     @Published var installed = FileManager.default.fileExists(atPath: solidworks.path)
     @Published var updating = false
     @Published var forcing = false
-    @Published var forced = "" // what the last Force Quit said
+    @Published var renewing = false // looking for a new version of this app, or downloading it
+    @Published var notice = "" // the result of the last Force Quit or look for updates
     @Published var trackpad = (try? String(contentsOf: trackpadFile, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 25 {
         didSet {
             try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -345,7 +346,7 @@ final class Model: ObservableObject {
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0
             followed[url] = size
         }
-        forced = ""
+        notice = ""
         append("Opening SOLIDWORKS")
         NSWorkspace.shared.openApplication(at: solidworks, configuration: .init()) { [weak self] _, error in
             if let error { DispatchQueue.main.async { self?.append("It did not open: \(error.localizedDescription)") } }
@@ -354,7 +355,7 @@ final class Model: ObservableObject {
 
     /// Ends a SOLIDWORKS that hangs, and the parts that stay behind and keep it from opening again.
     func forceQuit() {
-        guard !forcing, !running else { return }
+        guard !forcing, !running, !renewing else { return }
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = "Force SOLIDWORKS to quit?"
@@ -371,9 +372,9 @@ final class Model: ObservableObject {
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = out
         p.standardError = out
-        (forcing, forced) = (true, "")
+        (forcing, notice) = (true, "")
         do { try p.run() } catch {
-            (forcing, forced) = (false, "It did not work: \(error.localizedDescription)")
+            (forcing, notice) = (false, "It did not work: \(error.localizedDescription)")
             return
         }
         DispatchQueue.global().async { [weak self] in
@@ -381,10 +382,77 @@ final class Model: ObservableObject {
             let lines = text.split(separator: "\n").map(String.init)
             DispatchQueue.main.async {
                 lines.forEach { self?.append($0) }
-                self?.forced = lines.last ?? ""
+                self?.notice = lines.last ?? ""
                 self?.forcing = false
             }
         }
+    }
+
+    /// Looks on GitHub for a newer version of this app.
+    func checkForUpdates() {
+        guard !renewing, !running, !forcing else { return }
+        (renewing, notice) = (true, "Looking for updates…")
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [script, "latest"]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { (renewing, notice) = (false, "It did not work: \(error.localizedDescription)"); return }
+        DispatchQueue.global().async { [weak self] in
+            let newest = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            DispatchQueue.main.async { self?.found(newest) }
+        }
+    }
+
+    private func found(_ newest: String) {
+        (renewing, notice) = (false, "")
+        if newest.isEmpty { notice = "GitHub could not be reached. Check your internet connection, then try again."; return }
+        guard newest.compare(version, options: .numeric) == .orderedDescending else {
+            notice = updateReady ? "SOLIDWORKS Setup \(version) is the newest version. Click Update above to add its fixes to SOLIDWORKS."
+                : "You have the newest version, \(version)."
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Version \(newest) is available"
+        alert.informativeText = "You have \(version). SOLIDWORKS Setup downloads the new version, closes, and opens again. If there are new fixes for SOLIDWORKS too, it then adds them, which takes a few minutes. Save your work and quit SOLIDWORKS first."
+        alert.addButton(withTitle: "Update")
+        alert.addButton(withTitle: "Not now")
+        if alert.runModal() == .alertFirstButtonReturn { replaceApp() }
+    }
+
+    /// install.sh downloads and checks the new app, says READY, waits until this one has quit, and opens the new one.
+    func replaceApp() {
+        guard !renewing, !running, !forcing else { return }
+        (renewing, notice) = (true, "Downloading the new version…")
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [script, "replace-app", String(ProcessInfo.processInfo.processIdentifier)]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = out
+        p.standardError = out
+        do { try p.run() } catch { (renewing, notice) = (false, "It did not work: \(error.localizedDescription)"); return }
+        DispatchQueue.global().async { [weak self] in
+            var lines: [String] = []
+            var data = Data()
+            while !lines.contains("READY") {
+                let more = out.fileHandleForReading.availableData
+                if more.isEmpty { break }
+                data.append(more)
+                lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+            }
+            let ready = lines.contains("READY"), last = lines.last ?? "The update did not start."
+            DispatchQueue.main.async {
+                if ready { NSApp.terminate(nil); return }
+                self?.renewing = false
+                self?.notice = last
+            }
+        }
+    }
+
+    /// The new app was opened by the old one's update: go on with the fixes for Wine.
+    func continueUpdate() {
+        if updateReady { start() } else { notice = "Updated to version \(version)." }
     }
 
     func makeReport() {
@@ -598,15 +666,16 @@ struct ContentView: View {
                     .buttonStyle(Tile(color: .accentColor)).keyboardShortcut(.defaultAction)
                 Button { model.forceQuit() } label: { Label(model.forcing ? "Closing\nSOLIDWORKS" : "Force Quit\nSOLIDWORKS", systemImage: "xmark.octagon.fill") }
                     .buttonStyle(Tile(color: .red))
-                VStack(alignment: .leading, spacing: 8) { finderButton; reportButton }
+                VStack(alignment: .leading, spacing: 8) { finderButton; reportButton; updatesButton }
             }
-            .disabled(model.forcing || model.running)
-            if !model.forced.isEmpty { text(model.forced).foregroundStyle(.secondary) }
+            .disabled(model.forcing || model.running || model.renewing)
+            if !model.notice.isEmpty { text(model.notice).foregroundStyle(.secondary) }
         }
     }
 
     private var finderButton: some View { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([solidworks]) } }
     private var stopButton: some View { Button("Stop") { model.stop() } }
+    private var updatesButton: some View { Button("Check for updates") { model.checkForUpdates() } }
     private var reportButton: some View { Button("Make a report…") { model.makeReport() } }
 
     @ViewBuilder private var firefoxButton: some View {
@@ -766,6 +835,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
         NSApp.activate()
+        if CommandLine.arguments.contains("--updated") { model.continueUpdate() }
+        if ProcessInfo.processInfo.environment["SWL_REPLACE"] != nil { model.replaceApp() } // for the test on GitHub
         if let folder = ProcessInfo.processInfo.environment["SWL_SNAPSHOTS"] { shots = Snapshots(model, URL(fileURLWithPath: folder)) }
     }
 

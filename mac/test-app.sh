@@ -93,4 +93,22 @@ rm "$HOME/Downloads/3DEXPERIENCELauncher.msi"
 grep '^@@sw' "$HOME/engine.txt" | cut -c1-160
 grep -q '^@@sw.message.Start' "$HOME/engine.txt" || { tail -20 "$HOME/engine.txt"; fail 'the real installer did not greet'; }
 grep -q '^@@sw.url.https://' "$HOME/engine.txt" || { tail -20 "$HOME/engine.txt"; fail 'the real installer did not reach the sign-in'; }
+# "Check for updates": the app replaces itself with the newest release and opens that.
+newest="$(bash ../mac/install.sh latest)"
+echo "newest release: $newest"
+echo "$newest" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || fail 'the newest version was not found'
+setup="$HOME/Applications/SOLIDWORKS Setup.app"
+rm -rf "$setup"; cp -R 'SOLIDWORKS Setup.app' "$setup"; touch "$setup/old"
+SWL_REPLACE=1 "$setup/Contents/MacOS/setup" > /dev/null 2>&1 & old=$!
+for _ in $(seq 1 60); do
+    if ! kill -0 "$old" 2>/dev/null && pgrep -f "$setup/Contents/MacOS/setup" > /dev/null; then break; fi
+    sleep 1
+done
+tail -n 3 "$mine/install.log"
+if kill -0 "$old" 2>/dev/null; then fail 'the old app did not quit'; fi
+pgrep -fl "$setup/Contents/MacOS/setup" || fail 'the new app did not open'
+[ ! -e "$setup/old" ] || fail 'the app was not replaced'
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$setup/Contents/Info.plist")" = "$newest" ] || fail 'not the newest version'
+[ -z "$(ls -d "$HOME"/Applications/.swlauncher.* 2>/dev/null)" ] || fail 'a temporary folder was left behind'
+pkill -f "$setup/Contents/MacOS/setup"
 echo 'app: all passed'

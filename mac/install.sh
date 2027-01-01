@@ -10,6 +10,9 @@
 #   install.sh version    list the installed and the new version
 #   install.sh check      only look at this Mac, change nothing
 #   install.sh download   only download and unpack
+#   install.sh latest     print the newest version on GitHub
+#   install.sh replace-app PID   what the app's "Check for updates" runs: download the newest app, wait
+#                         until the open one (PID) has quit, put the new one in place and open it
 #   install.sh force-quit end a SOLIDWORKS that hangs, and everything that belongs to it
 #   install.sh report     prepare a report and open the page to paste it into
 #
@@ -27,7 +30,8 @@ LOG="$MINE/install.log"
 REPORT="$MINE/report.txt"
 APP="$HOME/Applications/SolidWorks.app"
 SETUP="$HOME/Applications/SOLIDWORKS Setup.app"
-RELEASE=https://github.com/andrewhughes86/swlauncher/releases/latest/download
+RELEASES=https://github.com/andrewhughes86/swlauncher/releases/latest
+RELEASE=$RELEASES/download
 BUTTON="$HOME/Desktop/Send SOLIDWORKS Report.command"
 VOLUME=/Volumes/SWWine
 FIXED="$ROOT/.swlauncher-fixes-5" # made when the fixes below are built in; Setup.swift looks for it
@@ -1297,6 +1301,57 @@ engine() {
         exec caffeinate -i /bin/zsh "$ROOT/scripts/install-guided.sh"
 }
 
+# Download the newest app into the folder WORK and check it. Deletes WORK if that fails.
+fetch_app() { # fetch_app WORK
+    say 'Downloading SOLIDWORKS Setup'
+    if ! curl --proto '=https' -fsSL --retry 3 -o "$1/SOLIDWORKS-Setup-mac.zip" "$RELEASE/SOLIDWORKS-Setup-mac.zip" ||
+        ! curl --proto '=https' -fsSL --retry 3 -o "$1/SHA256SUMS" "$RELEASE/SHA256SUMS"; then
+        rm -rf "$1"; stop 'the download failed. Check the internet connection and run this again.'
+    fi
+    if ! (cd "$1" && grep " SOLIDWORKS-Setup-mac.zip$" SHA256SUMS > sum && shasum -a 256 -c sum >/dev/null 2>&1 && ditto -xk SOLIDWORKS-Setup-mac.zip . &&
+        codesign --verify --strict 'SOLIDWORKS Setup.app'); then
+        rm -rf "$1"; stop 'the download is damaged. Run this again.'
+    fi
+}
+
+latest() { # GitHub sends "latest" on to the page of the newest release; its address ends in the version
+    local page
+    page="$(curl --proto '=https' -fsSLI --retry 2 --max-time 20 -o /dev/null -w '%{url_effective}' "$RELEASES")" || return 1
+    case "$page" in */tag/v[0-9]*) say "${page##*/tag/v}" ;; *) return 1 ;; esac
+}
+
+# The app reads READY and quits. Everything that can go wrong with the download has happened by then.
+replace_app() { # replace_app PID
+    case "${1:-}" in ''|*[!0-9]*) stop 'which app to wait for?' ;; esac
+    mkdir -p "$MINE" "$HOME/Applications" && chmod 700 "$MINE" || stop "could not create $MINE."
+    local work waited=0
+    work="$(mktemp -d "$HOME/Applications/.swlauncher.XXXXXX")" || stop 'could not make a temporary folder.'
+    fetch_app "$work"
+    trap '' HUP PIPE
+    say READY
+    exec >> "$LOG" 2>&1 < /dev/null
+    chmod 600 "$LOG"
+    while kill -0 "$1" 2>/dev/null; do
+        waited=$((waited + 1))
+        if [ "$waited" -gt 120 ]; then rm -rf "$work"; stop 'SOLIDWORKS Setup did not quit, so it was not updated.'; fi
+        sleep 0.5
+    done
+    if [ -e "$SETUP" ] && ! mv "$SETUP" "$work/old.app"; then
+        rm -rf "$work"; open "$SETUP"; stop 'the old SOLIDWORKS Setup could not be moved away.'
+    fi
+    if ! mv "$work/SOLIDWORKS Setup.app" "$SETUP"; then
+        [ ! -e "$work/old.app" ] || mv "$work/old.app" "$SETUP"
+        open "$SETUP"; stop 'the new SOLIDWORKS Setup could not be put in place. The old one is back.'
+    fi
+    rm -rf "$work"
+    say "Updated SOLIDWORKS Setup to $(setup_version)."
+    for waited in 1 2 3 4 5; do # macOS can need a moment to notice that the old one is gone
+        open "$SETUP" --args --updated && return 0
+        sleep 1
+    done
+    stop 'the new SOLIDWORKS Setup did not open. Open it from the Applications folder in your home folder.'
+}
+
 # Files that curl fetches are not quarantined, so macOS opens the app without a developer signature.
 get_app() {
     [ -d "$APP" ] || check # an installed SOLIDWORKS has used up some of the space that check asks for
@@ -1305,15 +1360,7 @@ get_app() {
     if pgrep -f "$SETUP/Contents/MacOS/" >/dev/null; then open "$SETUP"; versions; say 'SOLIDWORKS Setup is already open. Quit it and run this again to get the newest version.'; return 0; fi
     local work
     work="$(mktemp -d "$HOME/Applications/.swlauncher.XXXXXX")" || stop 'could not make a temporary folder.'
-    say 'Downloading SOLIDWORKS Setup'
-    if ! curl --proto '=https' -fsSL --retry 3 -o "$work/SOLIDWORKS-Setup-mac.zip" "$RELEASE/SOLIDWORKS-Setup-mac.zip" ||
-        ! curl --proto '=https' -fsSL --retry 3 -o "$work/SHA256SUMS" "$RELEASE/SHA256SUMS"; then
-        rm -rf "$work"; stop 'the download failed. Check the internet connection and run this again.'
-    fi
-    if ! (cd "$work" && grep " SOLIDWORKS-Setup-mac.zip$" SHA256SUMS > sum && shasum -a 256 -c sum >/dev/null 2>&1 && ditto -xk SOLIDWORKS-Setup-mac.zip . &&
-        codesign --verify --strict 'SOLIDWORKS Setup.app'); then
-        rm -rf "$work"; stop 'the download is damaged. Run this again.'
-    fi
+    fetch_app "$work"
     local old new
     old="$(setup_version)" new="$(plist_version "$work/SOLIDWORKS Setup.app")"
     versions "$new"
@@ -1391,6 +1438,8 @@ case "${1:-app}" in
     version|--version) versions ;;
     check) check ;;
     download) check; download; say "Unpacked in $ROOT" ;;
+    latest) latest || stop 'could not reach GitHub. Check the internet connection.' ;;
+    replace-app) replace_app "${2:-}" ;;
     force-quit) force_quit ;;
     report) [ "$(uname -s)" = Darwin ] || stop 'this script is for macOS.'; report ;;
     *) say 'Usage: install.sh [terminal|update|version|check|download|force-quit|report]'; exit 2 ;;

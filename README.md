@@ -62,8 +62,9 @@ there: the icon that appears in the Dock while SOLIDWORKS runs cannot start it l
 **Versions:** the line above lists the installed and the new version before it changes anything. SOLIDWORKS Setup
 shows its version at the bottom left; on Linux it is in the title bar.
 
-**To update:** quit SOLIDWORKS and SOLIDWORKS Setup, paste the same line again, and click **Update** if the app offers
-it. SOLIDWORKS is not installed again, and your files and settings stay as they are.
+**To update:** quit SOLIDWORKS and click **Check for updates** in SOLIDWORKS Setup. It downloads the new version, closes,
+opens again and adds the new fixes. Versions before 0.6.1 do not have that button: paste the same line again instead.
+SOLIDWORKS is not installed again, and your files and settings stay as they are.
 
 The app has no paid Apple signature. If you download
 [SOLIDWORKS-Setup-mac.zip](https://github.com/andrewhughes86/swlauncher/releases/latest/download/SOLIDWORKS-Setup-mac.zip)
