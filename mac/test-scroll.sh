@@ -1,13 +1,13 @@
 #!/bin/zsh
 # Runs on a GitHub Mac after the kit's setup.sh: scroll-test.c and open-test.c in the patched Wine, then in a Wine
 # without our patch, then after "install.sh update" has added it, as on a Mac with an older version.
-# SWL_TESTS="scroll open network windows" picks tests. SWL_QUICK=1 starts from a Wine without our patches (the "mac-quick"
+# SWL_TESTS="scroll open network windows freeze" picks tests. SWL_QUICK=1 starts from a Wine without our patches (the "mac-quick"
 # job keeps one), so it leaves out the new install.
 set -eu
 [[ "${GITHUB_ACTIONS:-}" == true ]] || { print 'This changes the installed Wine. It is only for GitHub runners.'; exit 1; }
 here="${0:A:h}"
 fail() { print "FAIL: $*"; exit 1; }
-tests=(${=SWL_TESTS:-scroll open network windows})
+tests=(${=SWL_TESTS:-scroll open network windows freeze})
 wants() { (( $tests[(Ie)$1] )); }
 source ~/SolidWorksMakerMac/scripts/env.sh
 work="$(mktemp -d /private/tmp/scroll.XXXXXX)"
@@ -66,7 +66,17 @@ windows() { # windows NAME: sets walk, wrong, lookup and message
     message=$match[1] wrong=$match[2]
     (( wrong == 0 )) || fail 'wrong hooks'
 }
+freeze() { # freeze NAME WANTED: eight threads that flush the write buffers at the same time
+    wine "$work/flush-test.exe" < /dev/null > "$work/out" 2> "$work/err" & local app=$!
+    for _ in {1..60}; do kill -0 $app 2>/dev/null || break; sleep 1; done
+    kill -9 $app 2>/dev/null || true
+    wineserver -k || true; wineserver -w
+    local line="$(tr -d '\r' < "$work/out")"
+    print "$1, freeze: ${line:-no answer}"
+    [[ "$line" == ${~2} ]] || { tail -20 "$work/err"; fail "freezing: expected $2"; }
+}
 mkdir "$work/windows" "$work/hooks"
+"$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/flush-test.exe" "$here/flush-test.c"
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/hooks/sldworks.exe" "$here/hook-test.c" -luser32
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/windows/sldworks.exe" "$here/window-test.c" -lole32 -luser32
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/network-test.exe" "$here/network-test.c" -lole32 -loleaut32 -lwbemuuid
@@ -82,6 +92,7 @@ with_fixes() { # with_fixes NAME
     if wants open; then open_file "$1" 'error=0 opened=1'; fi
     if wants network; then network "$1"; (( adapters > 0 && empty == 0 )) || fail 'an adapter with empty values, or none at all'; fi
     if wants windows; then windows "$1"; fi
+    if wants freeze; then freeze "$1" 'threads=8 of 8 calls=* swlflush=1'; freeze "$1" 'threads=8 of 8 calls=* swlflush=1'; fi
 }
 
 if [[ "${SWL_QUICK:-0}" != 1 ]]; then
@@ -96,7 +107,8 @@ if [[ "${SWL_QUICK:-0}" != 1 ]]; then
         mv "$place/wbemprox.dll.stock" "$place/wbemprox.dll"
     done
     for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32"; do
-        mv "$place/netprofm.dll.stock" "$place/netprofm.dll"
+        for name in netprofm kernel32 kernelbase; do mv "$place/$name.dll.stock" "$place/$name.dll"; done
+        rm "$place/swlflush.dll"
     done
     "$ROOT/scripts/build-mac-gdi.sh"
 fi
@@ -104,6 +116,9 @@ if wants scroll; then try 'without the fix'; (( net > 0 )) || fail 'the fix is n
 if wants open; then open_file 'without the fix' 'error=1'; fi
 if wants network; then network 'without the fix'; (( empty > 0 )) || fail 'the test no longer sees the endless loop'; fi
 if wants windows; then windows 'without the fix'; slow_walk=$walk slow_lookup=$lookup slow_message=$message; fi
+
+# Without the fix it may or may not get stuck here, so only look which function it used.
+if wants freeze; then freeze 'without the fix' '(|threads=* swlflush=0)'; fi
 
 started=$SECONDS
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update
@@ -119,3 +134,19 @@ SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update | tee "$work/again" | grep 'u
 cat "$work/again"
 version="$(sed -n 's/^VERSION=//p' "$here/install.sh")"
 grep -qE "^Fixes for Wine +$version +$version$" "$work/again" || fail 'the versions are not listed'
+
+# Force Quit, with the real Wine and a launcher that hangs.
+app="$HOME/Applications/SolidWorks.app"
+mkdir -p "$app/Contents/MacOS"
+print '#!/bin/bash\ntrap "" TERM\nwhile true; do sleep 1; done' > "$app/Contents/MacOS/launch"; chmod +x "$app/Contents/MacOS/launch"
+"$app/Contents/MacOS/launch" &
+wine ping -n 600 127.0.0.1 > /dev/null 2>&1 &
+sleep 15
+ps -axo comm= | grep -q 'SolidWorksWine/.*/wineserver$' || fail 'Wine did not start for the force quit test'
+/bin/bash "$here/install.sh" force-quit | tee "$work/quit"
+grep -q '^SOLIDWORKS is closed (' "$work/quit" || fail 'force quit did not say that it worked'
+if ps -axo args= | grep -E 'SolidWorks[.]app/Contents/MacOS/launch|SolidWorksWine/.*/wineserver$|[P]ING'; then fail 'force quit left something behind'; fi
+rm -r "$app"
+wine cmd /c 'echo starts again' 2> /dev/null | grep 'starts again' || fail 'Wine does not start after a force quit'
+wineserver -k || true; wineserver -w
+print 'all passed'

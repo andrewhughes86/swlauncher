@@ -77,6 +77,8 @@ in a browser instead, allow it under System Settings > Privacy & Security > **Op
   "Toolbox Updates" alone can stand still for 5 minutes.
 - **SOLIDWORKS does not open:** restart the computer, click the icon once and give it two minutes. A sign-in
   window can hide behind other windows.
+- **Mac: SOLIDWORKS hangs, or does not open again after you close it:** click **Force Quit SOLIDWORKS** in SOLIDWORKS
+  Setup. Unsaved changes are lost. If it was still open, Dassault can refuse the licence for up to 20 minutes.
 - **Anything else:** open an [issue](https://github.com/andrewhughes86/swlauncher/issues). On a Mac, **Make a
   report** in SOLIDWORKS Setup collects the logs. Reports leave out the names, emails and sign-in details they
   recognise, but issues are public, so read yours first.

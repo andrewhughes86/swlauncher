@@ -74,6 +74,15 @@ version="$(sed -n 's/^VERSION=//p' ../mac/install.sh)"
 [ "$(cat "$kit/.swlauncher-fixes-5")" = "$version" ] || fail 'the update did not write down its version'
 grep -qE "^Fixes for Wine +none +$version\$" "$mine/install.log" || fail 'the versions are not listed'
 grep -q 'SOLIDWORKS is already installed' "$mine/install.log" && fail 'the app refused to update'
+# Force Quit: a launcher that hangs, then nothing at all.
+mkdir -p "$HOME/Applications/SolidWorks.app/Contents/MacOS"
+printf '#!/bin/bash\ntrap "" TERM\nwhile true; do sleep 1; done\n' > "$HOME/Applications/SolidWorks.app/Contents/MacOS/launch"
+/bin/bash "$HOME/Applications/SolidWorks.app/Contents/MacOS/launch" & hanging=$!
+sleep 1
+bash ../mac/install.sh force-quit | tee "$HOME/quit.txt"
+grep -q '^SOLIDWORKS is closed (1 ' "$HOME/quit.txt" || fail 'force quit did not say that it worked'
+if kill -0 "$hanging" 2>/dev/null; then fail 'force quit left the launcher running'; fi
+bash ../mac/install.sh force-quit | grep 'Nothing of SOLIDWORKS was running' || fail 'force quit found something that is not there'
 rm -r "$HOME/Applications/SolidWorks.app" "$kit/scripts" "$kit/.swlauncher-fixes-5"
 mv "$HOME/real-scripts" "$kit/scripts"
 

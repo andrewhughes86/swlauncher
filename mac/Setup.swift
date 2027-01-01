@@ -504,7 +504,7 @@ struct ContentView: View {
         heading(model.installed ? "SOLIDWORKS is installed" : "Install SOLIDWORKS for Makers")
         if model.installed {
             if model.updateReady && !model.running {
-                card("There is an update for Wine: \(model.fixesVersion) \u{2192} \(version)", "SOLIDWORKS no longer keeps the processor busy while it does nothing. The update also has the earlier fixes, if you do not have them yet. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
+                card("There is an update for Wine: \(model.fixesVersion) \u{2192} \(version)", "Parts turn more smoothly, and SOLIDWORKS should no longer freeze, which add-ins could cause. The update also has the earlier fixes, if you do not have them yet. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
                 Button("Update") { model.start() }
             }
             tiles

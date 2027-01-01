@@ -124,7 +124,7 @@ download() {
     add_fixes
 }
 
-# The kit builds Wine on this Mac. Give it three more patches. Without the first, the panels of .NET add-ins show
+# The kit builds Wine on this Mac. Give it some more patches. Without the first, the panels of .NET add-ins show
 # stripes while they scroll. The kit has the same fix, but only for the System Options window.
 add_fixes() {
     local build="$ROOT/scripts/build-mac-gdi.sh"
@@ -914,10 +914,65 @@ PATCH
  
  HRESULT list_manager_create( void **obj )
 PATCH
+    cat > "$ROOT/scripts/patches/swlauncher-flush.c" <<'SOURCE' || stop 'could not add the fix for freezing.'
+/* FlushProcessWriteBuffers, one thread at a time.
+ *
+ * Wine on a Mac does it by reading the registers of every thread (thread_get_state). For a translated program,
+ * Rosetta holds a lock meanwhile and waits until the other thread answers. If that thread is just calling the same
+ * function, it waits for the lock and never answers: both stay there, and soon the whole program. SOLIDWORKS froze
+ * with six threads in it. kernel32.dll and kernelbase.dll pass the call on to here (flush.py). */
+#include <windows.h>
+#include <winternl.h>
+
+NTSTATUS NTAPI NtFlushProcessWriteBuffers(void);
+NTSTATUS NTAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *time );
+
+static volatile LONG busy, begun, done;
+
+__declspec(dllexport) void WINAPI Flush(void)
+{
+    LONG mine = InterlockedCompareExchange( &begun, 0, 0 );
+    LARGE_INTEGER pause;
+    int i;
+
+    for (i = 0; i < 2000; i++)
+    {
+        /* one that began after this call did the work for it too */
+        if (InterlockedCompareExchange( &done, 0, 0 ) - mine > 0) return;
+        if (!InterlockedCompareExchange( &busy, 1, 0 ))
+        {
+            LONG number = InterlockedIncrement( &begun );
+            NtFlushProcessWriteBuffers();
+            InterlockedExchange( &done, number );
+            InterlockedExchange( &busy, 0 );
+            return;
+        }
+        pause.QuadPart = i < 20 ? 0 : -10000; /* 1 ms */
+        NtDelayExecution( FALSE, &pause );
+    }
+    /* After two seconds every processor has long written its buffers. Never wait forever. */
+}
+
+BOOL WINAPI DllMainCRTStartup( HINSTANCE module, DWORD reason, void *reserved ) { return TRUE; }
+SOURCE
+    cat > "$ROOT/scripts/patches/swlauncher-flush.py" <<'PYTHON' || stop 'could not add the fix for freezing.'
+"""swlauncher-flush.py IN OUT: makes kernel32.dll or kernelbase.dll pass FlushProcessWriteBuffers on to swlflush.dll."""
+import re, sys
+
+data = open(sys.argv[1], "rb").read()
+new = b"swlflush.Flush\0"
+found = [m.span(1) for m in re.finditer(rb"\0(ntdll\.NtFlushProcessWriteBuffers\0)", data, re.I)]
+if len(found) == 1:
+    start, end = found[0]
+    data = data[:start] + new.ljust(end - start, b"\0") + data[end:]
+elif found or data.count(b"\0" + new) != 1:
+    sys.exit("%s: found the function %d times instead of once" % (sys.argv[1], len(found)))
+open(sys.argv[2], "wb").write(data)
+PYTHON
     # The kit does not build these DLLs. The copies in the prefix have to match the ones of Wine.
     cat > "$ROOT/scripts/swlauncher-network.sh" <<'BUILD' && chmod +x "$ROOT/scripts/swlauncher-network.sh" || stop 'could not add the network fix.'
 #!/bin/zsh
-# Written by swlauncher, run by build-mac-gdi.sh: builds and installs wbemprox.dll and netprofm.dll.
+# Written by swlauncher, run by build-mac-gdi.sh: builds and installs wbemprox.dll, netprofm.dll and swlflush.dll.
 set -eu
 source "${0:A:h}/env.sh"
 export PATH="$(sw_build_path "$(sw_mingw_bin)")" TMPDIR="$SW_BUILD_DIR/tmp"
@@ -933,6 +988,23 @@ install_dll "$1/$dlls[1]" "$lib/wbemprox.dll"
 install_dll "$1/$dlls[1]" "$system/wbem/wbemprox.dll"
 install_dll "$1/$dlls[2]" "$lib/netprofm.dll"
 install_dll "$1/$dlls[2]" "$system/netprofm.dll"
+# Against freezing: see swlauncher-flush.c. Everything is made before the first file changes.
+work="$(mktemp -d "$TMPDIR/swlflush.XXXXXX")"
+x86_64-w64-mingw32-clang -O2 -shared -nostdlib -Wl,-e,DllMainCRTStartup "$ROOT/scripts/patches/swlauncher-flush.c" -lntdll \
+    -o "$work/swlflush.dll" >> "$ROOT/logs/winemac-gdi-build.log" 2>&1
+n=0
+for file in {$lib,$system}/{kernel32,kernelbase}.dll; do
+    n=$(( n + 1 ))
+    python3 -I "$ROOT/scripts/patches/swlauncher-flush.py" "$file" "$work/$n"
+done
+install_dll "$work/swlflush.dll" "$lib/swlflush.dll"
+install_dll "$work/swlflush.dll" "$system/swlflush.dll"
+n=0
+for file in {$lib,$system}/{kernel32,kernelbase}.dll; do
+    n=$(( n + 1 ))
+    install_dll "$work/$n" "$file"
+done
+rm -r "$work"
 BUILD
     # After the kit's own patches to the same files, and before it compiles. Lines of older versions go.
     awk '/swlauncher/ {next}
@@ -970,6 +1042,10 @@ update() {
     if ps -axo comm= | grep -q 'SolidWorksWine/.*/wineserver$'; then
         stop 'SOLIDWORKS is still running. Save your work and quit it, wait half a minute, then try again.'
     fi
+    # The experiment against freezing is part of this version now. Its undo script puts Wine's own files back.
+    if [ -f "$MINE/freeze/undo.sh" ]; then
+        /bin/zsh "$MINE/freeze/undo.sh" < /dev/null || stop 'could not remove the experiment against freezing. Please make a report.'
+    fi
     emit stage update 'updating the Windows parts'
     download
     # Without the files of the first build, Wine is compiled again, which takes about 15 minutes.
@@ -984,8 +1060,8 @@ update() {
         stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
     fi
     [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
-    say "Updated the fixes for Wine: $before -> $(fixes_version). Parts should turn more smoothly."
-    emit finished "Updated to version $(fixes_version). Parts should turn more smoothly."
+    say "Updated the fixes for Wine: $before -> $(fixes_version). Parts turn more smoothly, and SOLIDWORKS should no longer freeze."
+    emit finished "Updated to version $(fixes_version). Parts turn more smoothly, and SOLIDWORKS should no longer freeze."
 }
 
 # End SOLIDWORKS without asking it. After its window closes, parts of it can hang, and the launcher

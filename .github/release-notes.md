@@ -1,4 +1,6 @@
-**New in 0.6.1, for the Mac:** turning parts is much smoother, and SOLIDWORKS uses less of the processor while it does nothing. On one M3 Pro, turning a small test part went from 3 to 12 pictures per second. After every picture SOLIDWORKS asks Wine about each of its 800 or so windows, about the network and about its message hooks, and Wine now answers all three much faster. To update, quit SOLIDWORKS and SOLIDWORKS Setup, paste the Terminal line below, and click **Update**.
+**New in 0.6.1, for the Mac:** turning parts is much smoother, and SOLIDWORKS uses less of the processor while it does nothing. On one M3 Pro, turning a small test part went from 3 to 12 pictures per second. After every picture SOLIDWORKS asks Wine about each of its 800 or so windows, about the network and about its message hooks, and Wine now answers all three much faster.
+
+SOLIDWORKS should also no longer freeze while several of its threads work at once, which an add-in could set off. SOLIDWORKS Setup has a red **Force Quit** button for when SOLIDWORKS hangs or does not open again after you close it, and a larger Open button. The icon is new, on Linux too. To update, quit SOLIDWORKS and SOLIDWORKS Setup, paste the Terminal line below, and click **Update**.
 
 **New in 0.6.0, for the Mac:** SOLIDWORKS no longer keeps a processor core busy while it does nothing. It asked Wine about the network adapters of the Mac and never got past the ones without an address. There is also a [speed test](https://github.com/andrewhughes86/swlauncher/tree/main/mac/speed).
 
