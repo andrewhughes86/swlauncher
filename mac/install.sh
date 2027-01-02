@@ -1986,8 +1986,7 @@ build_app() { # build_app WORK: the test version, built on this Mac
         curl --proto '=https' -fsSL --retry 2 -o "$1/source/$file" "$SOURCE/$commit/$file" < /dev/null || { rm -rf "$1"; stop "could not download $file."; }
     done < "$1/source/files"
     if ! SWL_TEST_VERSION="$(test_version "$commit")" bash "$1/source/mac/build.sh" > "$MINE/build.log" 2>&1 < /dev/null; then
-        grep 'error' "$MINE/build.log" | head -n 15
-        rm -rf "$1"; stop "the test version could not be built, so nothing was changed. Details: $MINE/build.log"
+        rm -rf "$1"; stop "the test version could not be built, so nothing was changed. $(grep -m 1 'error:' "$MINE/build.log" | cut -c 1-300) Details: $MINE/build.log"
     fi
     mv "$1/source/dist-mac/SOLIDWORKS Setup.app" "$1/"
 }

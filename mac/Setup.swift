@@ -114,7 +114,10 @@ final class Model: ObservableObject {
     /// The version whose fixes are built into Wine; the same rules as fixes_version in install.sh.
     var fixesVersion: String {
         func file(_ name: String) -> String? { try? String(contentsOf: kit.appendingPathComponent(name), encoding: .utf8) }
-        if let text = (file(".swlauncher-fixes-9") ?? file(".swlauncher-fixes-8") ?? file(".swlauncher-fixes-7") ?? file(".swlauncher-fixes-6") ?? file(".swlauncher-fixes-5") ?? file(".swlauncher-fixes-4") ?? file(".swlauncher-fixes-3") ?? file(".swlauncher-fixes-2"))?.trimmingCharacters(in: .whitespacesAndNewlines) { return text.isEmpty ? "0.5.0" : text }
+        for number in (2...9).reversed() {
+            guard let text = file(".swlauncher-fixes-\(number)")?.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
+            return text.isEmpty ? "0.5.0" : text
+        }
         return file(".swlauncher-scroll") != nil ? "0.4.0" : "none"
     }
 
@@ -901,8 +904,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
         guard (try? files.moveItem(at: here, to: there)) != nil else { return false }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "n=0; while kill -0 \"$1\" 2> /dev/null && [ $n -lt 50 ]; do n=$((n + 1)); sleep 0.2; done; shift; for i in 1 2 3 4 5; do /usr/bin/open \"$@\" && exit; sleep 1; done",
-                       "open", String(ProcessInfo.processInfo.processIdentifier), there.path] + (CommandLine.arguments.contains("--updated") ? ["--args", "--updated"] : [])
+        let wait = "n=0; while kill -0 \"$1\" 2> /dev/null && [ $n -lt 50 ]; do n=$((n + 1)); sleep 0.2; done; shift; "
+        let reopen = "for i in 1 2 3 4 5; do /usr/bin/open \"$@\" && exit; sleep 1; done"
+        var arguments: [String] = ["-c", wait + reopen, "open", String(ProcessInfo.processInfo.processIdentifier), there.path]
+        if CommandLine.arguments.contains("--updated") { arguments += ["--args", "--updated"] }
+        p.arguments = arguments
         guard (try? p.run()) != nil else {
             try? files.moveItem(at: there, to: here)
             return false
