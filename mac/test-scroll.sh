@@ -96,13 +96,13 @@ with_fixes() { # with_fixes NAME
 }
 
 if [[ "${SWL_QUICK:-0}" != 1 ]]; then
-    [[ -f "$ROOT/.swlauncher-fixes-6" ]] || fail 'no marker after setup'
+    [[ -f "$ROOT/.swlauncher-fixes-7" ]] || fail 'no marker after setup'
     with_fixes 'new install'
     for part in front scroll trackpad open network windows netlist; do
         patch -R -d "$SW_BUILD_DIR/src-wine-$WINE_VERSION" -p1 -s < "$ROOT/scripts/patches/swlauncher-$part.patch"
     done
     sed -i '' '/swlauncher/d' "$ROOT/scripts/build-mac-gdi.sh"
-    rm "$ROOT/.swlauncher-fixes-6" "$ROOT"/scripts/patches/swlauncher-*.patch
+    rm "$ROOT/.swlauncher-fixes-7" "$ROOT"/scripts/patches/swlauncher-*.patch
     for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32/wbem"; do
         mv "$place/wbemprox.dll.stock" "$place/wbemprox.dll"
     done

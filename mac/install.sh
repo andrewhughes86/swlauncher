@@ -23,6 +23,8 @@ set -u
 VERSION=0.6.1
 KIT=v0.5.22
 KIT_SHA=8b8923e36c8909c232f9384e4d9b5046b8745ccf7ee1231cee029a08c1197876
+GLU_URL=https://archive.mesa3d.org/glu/glu-9.0.3.tar.xz
+GLU_SHA=bd43fe12f374b1192eb15fe20e45ff456b9bc26ab57f0eee919f96ca0f8a330f
 KIT_URL="https://github.com/lazy-jubei/solidworks-maker-mac/releases/download/$KIT/solidworks-maker-mac-$KIT.tar.gz"
 
 ROOT="$HOME/SolidWorksMakerMac"
@@ -39,7 +41,7 @@ VOLUME=/Volumes/SWWine
 # app from there and builds it on this Mac, until the branch has no mac/test-version any more.
 CHANNEL="$MINE/channel"
 SOURCE=https://raw.githubusercontent.com/andrewhughes86/swlauncher
-FIXED="$ROOT/.swlauncher-fixes-6" # made when the fixes below are built in; Setup.swift looks for it
+FIXED="$ROOT/.swlauncher-fixes-7" # made when the fixes below are built in; Setup.swift looks for it
 FIREFOX=
 for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
     if [ -z "$FIREFOX" ] && [ -x "$app/Contents/MacOS/firefox" ]; then FIREFOX="$app"; fi
@@ -63,6 +65,7 @@ setup_version() { plist_version "$SETUP" || say 'not installed'; }
 # The version whose fixes are built into Wine. The first ones did not write their number down.
 fixes_version() {
     if [ -s "$FIXED" ]; then cat "$FIXED"
+    elif [ -s "$ROOT/.swlauncher-fixes-6" ]; then cat "$ROOT/.swlauncher-fixes-6"
     elif [ -s "$ROOT/.swlauncher-fixes-5" ]; then cat "$ROOT/.swlauncher-fixes-5"
     elif [ -s "$ROOT/.swlauncher-fixes-4" ]; then cat "$ROOT/.swlauncher-fixes-4"
     elif [ -s "$ROOT/.swlauncher-fixes-3" ]; then cat "$ROOT/.swlauncher-fixes-3"
@@ -1029,14 +1032,462 @@ PYTHON
              /* Cocoa may adjust the frame when the window is ordered onto the screen.
                 Generate a frame-changed event just in case.  The back end will ignore
 PATCH
+    cat > "$ROOT/scripts/patches/swlauncher-glu32.patch" <<'PATCH' || stop 'could not add the fix for drawing curves.'
+--- a/dlls/glu32/glu32.spec
++++ b/dlls/glu32/glu32.spec
+@@ -1,40 +1,40 @@
+-@ stdcall gluBeginCurve(ptr) wine_gluBeginCurve
++@ stdcall gluBeginCurve(ptr) swlnurbs.gluBeginCurve
+ @ stdcall gluBeginPolygon(ptr)
+-@ stdcall gluBeginSurface(ptr) wine_gluBeginSurface
+-@ stdcall gluBeginTrim(ptr) wine_gluBeginTrim
++@ stdcall gluBeginSurface(ptr) swlnurbs.gluBeginSurface
++@ stdcall gluBeginTrim(ptr) swlnurbs.gluBeginTrim
+ @ stdcall gluBuild1DMipmaps(long long long long long ptr)
+ @ stdcall gluBuild2DMipmaps(long long long long long long ptr)
+ @ stdcall gluCheckExtension(str ptr) wine_gluCheckExtension
+ @ stdcall gluCylinder(ptr double double double long long)
+-@ stdcall gluDeleteNurbsRenderer(ptr) wine_gluDeleteNurbsRenderer
++@ stdcall gluDeleteNurbsRenderer(ptr) swlnurbs.gluDeleteNurbsRenderer
+ @ stdcall gluDeleteQuadric(ptr)
+ @ stdcall gluDeleteTess(ptr)
+ @ stdcall gluDisk(ptr double double long long)
+-@ stdcall gluEndCurve(ptr) wine_gluEndCurve
++@ stdcall gluEndCurve(ptr) swlnurbs.gluEndCurve
+ @ stdcall gluEndPolygon(ptr)
+-@ stdcall gluEndSurface(ptr) wine_gluEndSurface
+-@ stdcall gluEndTrim(ptr) wine_gluEndTrim
++@ stdcall gluEndSurface(ptr) swlnurbs.gluEndSurface
++@ stdcall gluEndTrim(ptr) swlnurbs.gluEndTrim
+ @ stdcall gluErrorString(long) wine_gluErrorString
+ @ stdcall gluErrorUnicodeStringEXT(long) wine_gluErrorUnicodeStringEXT
+-@ stdcall gluGetNurbsProperty(ptr long ptr) wine_gluGetNurbsProperty
++@ stdcall gluGetNurbsProperty(ptr long ptr) swlnurbs.gluGetNurbsProperty
+ @ stdcall gluGetString(long) wine_gluGetString
+ @ stdcall gluGetTessProperty(ptr long ptr)
+-@ stdcall gluLoadSamplingMatrices(ptr ptr ptr ptr) wine_gluLoadSamplingMatrices
++@ stdcall gluLoadSamplingMatrices(ptr ptr ptr ptr) swlnurbs.gluLoadSamplingMatrices
+ @ stdcall gluLookAt(double double double double double double double double double)
+-@ stdcall gluNewNurbsRenderer() wine_gluNewNurbsRenderer
++@ stdcall gluNewNurbsRenderer() swlnurbs.gluNewNurbsRenderer
+ @ stdcall gluNewQuadric()
+ @ stdcall gluNewTess()
+ @ stdcall gluNextContour(ptr long)
+-@ stdcall gluNurbsCallback(ptr long ptr) wine_gluNurbsCallback
+-@ stdcall gluNurbsCurve(ptr long ptr long ptr long long) wine_gluNurbsCurve
+-@ stdcall gluNurbsProperty(ptr long long) wine_gluNurbsProperty
+-@ stdcall gluNurbsSurface(ptr long ptr long ptr long long ptr long long long) wine_gluNurbsSurface
++@ stdcall gluNurbsCallback(ptr long ptr) swlnurbs.gluNurbsCallback
++@ stdcall gluNurbsCurve(ptr long ptr long ptr long long) swlnurbs.gluNurbsCurve
++@ stdcall gluNurbsProperty(ptr long long) swlnurbs.gluNurbsProperty
++@ stdcall gluNurbsSurface(ptr long ptr long ptr long long ptr long long long) swlnurbs.gluNurbsSurface
+ @ stdcall gluOrtho2D(double double double double)
+ @ stdcall gluPartialDisk(ptr double double long long double double)
+ @ stdcall gluPerspective(double double double double)
+ @ stdcall gluPickMatrix(double double double double ptr)
+ @ stdcall gluProject(double double double ptr ptr ptr ptr ptr ptr)
+-@ stdcall gluPwlCurve(ptr long ptr long long) wine_gluPwlCurve
++@ stdcall gluPwlCurve(ptr long ptr long long) swlnurbs.gluPwlCurve
+ @ stdcall gluQuadricCallback(ptr long ptr)
+ @ stdcall gluQuadricDrawStyle(ptr long)
+ @ stdcall gluQuadricNormals(ptr long)
+PATCH
+    # Wine ends SOLIDWORKS when it draws a NURBS curve or surface: glu32.dll has no code for them. Mesa has the original of SGI.
+    local glu="$ROOT/cache/glu-9.0.3.tar.xz" nurbs="$ROOT/scripts/patches/swlnurbs"
+    if ! printf '%s  %s\n' "$GLU_SHA" "$glu" | shasum -a 256 -c - >/dev/null 2>&1; then
+        mkdir -p "$ROOT/cache"
+        curl --proto '=https' -fsSL --retry 3 -o "$glu.part" "$GLU_URL" || stop 'the download of the code for drawing curves failed. Check the internet connection and run this again.'
+        printf '%s  %s\n' "$GLU_SHA" "$glu.part" | shasum -a 256 -c - >/dev/null 2>&1 || { rm -f "$glu.part"; stop 'the code for drawing curves is not the file that was checked, so it was deleted.'; }
+        mv "$glu.part" "$glu" || stop 'could not keep the code for drawing curves.'
+    fi
+    mkdir -p "$nurbs" || stop 'could not add the fix for drawing curves.'
+    cat > "$nurbs/assert.h" <<'SOURCE' || stop 'could not add the fix for drawing curves.'
+/* Used instead of the compiler's own file. Nothing in this library may end SOLIDWORKS: a problem ends only the drawing at hand. */
+#undef assert
+#define assert(x) ((x) ? (void)0 : swl_fail())
+SOURCE
+    cat > "$nurbs/swlnurbs.h" <<'SOURCE' || stop 'could not add the fix for drawing curves.'
+/* Included before every file of the library. */
+#ifndef SWLNURBS_H
+#define SWLNURBS_H
+#include <stdlib.h>
+#include <setjmp.h>
+extern __thread jmp_buf *swl_jump; /* set while a curve or surface is drawn */
+void swl_fail( void );             /* goes back there, and the program gets a GLU error */
+/* Trim loops that cross each other can make an outline that never ends. No real one takes this many steps. */
+extern __thread int swl_steps;
+static inline void swl_step( void ) { if (++swl_steps > 50000000) swl_fail(); }
+/* What a drawing changes in OpenGL for a while, so that it is put back when the drawing ends early */
+#include "gluos.h"
+#include <GL/gl.h>
+extern __thread int swl_open, swl_saved;
+void swl_begin( void );   /* before a drawing */
+void swl_restore( void ); /* after one that ended early */
+#define glBegin(mode) (swl_open = 1, glBegin( mode ))
+#define glEnd() (swl_open = 0, glEnd())
+#define glPushAttrib(mask) (swl_saved++, glPushAttrib( mask ))
+#define glPopAttrib() (swl_saved--, glPopAttrib())
+/* See swleval.cc */
+void swl_start( void );
+void swl_enable( GLenum type, int on );
+void swl_map1( GLenum type, GLfloat u0, GLfloat u1, GLint stride, GLint order, const GLfloat *points );
+void swl_map2( GLenum type, GLfloat u0, GLfloat u1, GLint ustride, GLint uorder, GLfloat v0, GLfloat v1, GLint vstride, GLint vorder, const GLfloat *points );
+void swl_grid( int nu, double u0, double u1, int nv, double v0, double v1 );
+void swl_coord1( double u );
+void swl_coord2( double u, double v );
+void swl_point1( int i );
+void swl_point2( int i, int j );
+void swl_mesh1( GLenum mode, int from, int to );
+void swl_mesh2( GLenum mode, int u0, int u1, int v0, int v1 );
+#ifndef SWL_REFERENCE /* only for a test: with the functions of OpenGL itself */
+#define glEnable(type) swl_enable( type, 1 )
+#define glDisable(type) swl_enable( type, 0 )
+#define glMap1f swl_map1
+#define glMap2f swl_map2
+#define glMapGrid1f(n, u0, u1) swl_grid( n, u0, u1, 1, 0, 1 )
+#define glMapGrid2f swl_grid
+#define glMapGrid2d swl_grid
+#define glEvalCoord1f swl_coord1
+#define glEvalCoord2f swl_coord2
+#define glEvalPoint1 swl_point1
+#define glEvalPoint2 swl_point2
+#define glEvalMesh1 swl_mesh1
+#define glEvalMesh2 swl_mesh2
+#endif
+#define abort() swl_fail()
+#define exit(code) swl_fail()
+/* The library's debug messages: this stands in for its mystdio.h */
+#define __glumystdio_h_
+inline void _glu_dprintf( const char *, ... ) { }
+#endif
+SOURCE
+    cat > "$nurbs/swlnurbs.cc" <<'SOURCE' || stop 'could not add the fix for drawing curves.'
+#include "swlnurbs.h"
+__thread jmp_buf *swl_jump;
+__thread int swl_open, swl_saved, swl_steps;
+static __thread GLint mode[2];
+void swl_fail( void )
+{
+    jmp_buf *jump = swl_jump;
+    swl_jump = 0;
+    swl_steps = 0;
+    if (jump) longjmp( *jump, 28 ); /* GLU_NURBS_ERROR28, as for other problems with a shape */
+}
+void swl_restore( void )
+{
+    if (swl_open) glEnd();
+    while (swl_saved > 0) glPopAttrib();
+    glPolygonMode( GL_FRONT, mode[0] );
+    glPolygonMode( GL_BACK, mode[1] );
+}
+
+void swl_begin( void )
+{
+    swl_steps = swl_open = swl_saved = 0;
+    glGetIntegerv( GL_POLYGON_MODE, mode );
+    swl_start();
+}
+SOURCE
+    cat > "$nurbs/swleval.cc" <<'SOURCE' || stop 'could not add the fix for drawing curves.'
+/* The curve functions of OpenGL (evaluators), drawn with ordinary points, lines and triangles. WineMetalGL, which draws
+   SOLIDWORKS on a Mac, does not have them. Only what the NURBS library uses, and as OpenGL 2.1, section 5.1, describes it. */
+#include "swlnurbs.h"
+#undef glEnable
+#undef glDisable
+#include <math.h>
+#include <string.h>
+
+enum { ORDER = 24, KINDS = 9 }; /* the library takes no higher order */
+
+/* GL_MAP1_COLOR_4, INDEX, NORMAL, TEXTURE_COORD_1 to 4, VERTEX_3 and VERTEX_4 follow each other, and so do those of GL_MAP2 */
+static const int sizes[KINDS] = { 4, 1, 3, 1, 2, 3, 4, 3, 4 };
+enum { COLOR, INDEX, NORMAL, TEXTURE, VERTEX3 = 7, VERTEX4 };
+
+struct Map
+{
+    bool on, made;
+    int uorder, vorder;
+    float u0, u1, v0, v1;
+    float at[ORDER * ORDER * 4];
+};
+
+struct Maps
+{
+    Map curve[KINDS], surface[KINDS];
+    int nu, nv;
+    double u0, u1, v0, v1;
+    enum { NO, YES, UNLESS_GIVEN } normals; /* worked out from the surface */
+};
+
+static __thread Maps *maps;
+
+static Map *find( GLenum type, bool *surface )
+{
+    *surface = type >= GL_MAP2_COLOR_4 && type < (GLenum)GL_MAP2_COLOR_4 + KINDS;
+    if (!*surface && !(type >= GL_MAP1_COLOR_4 && type < (GLenum)GL_MAP1_COLOR_4 + KINDS)) return 0;
+    if (!maps && !(maps = (Maps *)calloc( 1, sizeof(*maps) ))) return 0;
+    return *surface ? &maps->surface[type - GL_MAP2_COLOR_4] : &maps->curve[type - GL_MAP1_COLOR_4];
+}
+
+void swl_enable( GLenum type, int on )
+{
+    bool surface;
+    Map *map = find( type, &surface );
+    if (map) map->on = on;
+    else if (on) glEnable( type );
+    else glDisable( type );
+}
+
+static void store( GLenum type, float u0, float u1, int ustride, int uorder, float v0, float v1, int vstride, int vorder, const GLfloat *points )
+{
+    bool surface;
+    Map *map = find( type, &surface );
+    if (!map) return;
+    int size = sizes[map - (surface ? maps->surface : maps->curve)];
+    map->made = false;
+    if (uorder < 1 || vorder < 1 || uorder > ORDER || vorder > ORDER || u0 == u1 || v0 == v1) return;
+    map->uorder = uorder; map->vorder = vorder;
+    map->u0 = u0; map->u1 = u1; map->v0 = v0; map->v1 = v1;
+    for (int i = 0; i < uorder; i++)
+        for (int j = 0; j < vorder; j++)
+            memcpy( map->at + (i * vorder + j) * size, points + i * ustride + j * vstride, size * sizeof(float) );
+    map->made = true;
+}
+
+void swl_map1( GLenum type, GLfloat u0, GLfloat u1, GLint stride, GLint order, const GLfloat *points )
+{
+    store( type, u0, u1, stride, order, 0, 1, 0, 1, points );
+}
+
+void swl_map2( GLenum type, GLfloat u0, GLfloat u1, GLint ustride, GLint uorder, GLfloat v0, GLfloat v1, GLint vstride, GLint vorder, const GLfloat *points )
+{
+    store( type, u0, u1, ustride, uorder, v0, v1, vstride, vorder, points );
+}
+
+void swl_grid( int nu, double u0, double u1, int nv, double v0, double v1 )
+{
+    if (!maps) return;
+    maps->nu = nu; maps->u0 = u0; maps->u1 = u1;
+    maps->nv = nv; maps->v0 = v0; maps->v1 = v1;
+}
+
+/* The weights of the control points at t, and how fast they change */
+static void weights( int order, double t, double *w, double *d )
+{
+    double lower[ORDER];
+    memset( d, 0, order * sizeof(*d) );
+    w[0] = 1;
+    for (int n = 1; n < order; n++)
+    {
+        if (n == order - 1) memcpy( lower, w, n * sizeof(*w) );
+        w[n] = 0;
+        for (int i = n; i >= 0; i--) w[i] = (i < n ? w[i] * (1 - t) : 0) + (i ? w[i - 1] * t : 0);
+    }
+    if (order > 1)
+        for (int i = 0; i < order; i++) d[i] = (order - 1) * ((i ? lower[i - 1] : 0) - (i < order - 1 ? lower[i] : 0));
+}
+
+static void evaluate( const Map *map, int size, double u, double v, double *at, double *du, double *dv )
+{
+    double wu[ORDER], su[ORDER], wv[ORDER], sv[ORDER];
+    weights( map->uorder, (u - map->u0) / (map->u1 - map->u0), wu, su );
+    weights( map->vorder, (v - map->v0) / (map->v1 - map->v0), wv, sv );
+    for (int k = 0; k < size; k++) at[k] = du[k] = dv[k] = 0;
+    for (int i = 0; i < map->uorder; i++)
+        for (int j = 0; j < map->vorder; j++)
+            for (int k = 0; k < size; k++)
+            {
+                double p = map->at[(i * map->vorder + j) * size + k];
+                at[k] += wu[i] * wv[j] * p;
+                du[k] += su[i] * wv[j] * p;
+                dv[k] += wu[i] * sv[j] * p;
+            }
+}
+
+static const Map *use( const Map *set, int kind ) { return set[kind].on && set[kind].made ? &set[kind] : 0; }
+
+static void point( const Map *set, double u, double v )
+{
+    double at[4], du[4], dv[4];
+    const Map *map;
+    if ((map = use( set, COLOR ))) { evaluate( map, 4, u, v, at, du, dv ); glColor4f( at[0], at[1], at[2], at[3] ); }
+    for (int size = 4; size > 0; size--)
+        if ((map = use( set, TEXTURE + size - 1 )))
+        {
+            at[1] = at[2] = 0; at[3] = 1;
+            evaluate( map, size, u, v, at, du, dv );
+            glTexCoord4f( at[0], at[1], at[2], at[3] );
+            break;
+        }
+    const Map *four = use( set, VERTEX4 ), *vertex = four ? four : use( set, VERTEX3 );
+    map = use( set, NORMAL );
+    bool work = set == maps->surface && (maps->normals == Maps::YES || (maps->normals == Maps::UNLESS_GIVEN && !map));
+    if (map && !work) { evaluate( map, 3, u, v, at, du, dv ); glNormal3f( at[0], at[1], at[2] ); }
+    if (!vertex) return;
+    at[3] = 1; du[3] = dv[3] = 0;
+    evaluate( vertex, four ? 4 : 3, u, v, at, du, dv );
+    if (work)
+    {
+        for (int k = 0; k < 3; k++) { du[k] = du[k] * at[3] - du[3] * at[k]; dv[k] = dv[k] * at[3] - dv[3] * at[k]; }
+        double n[3] = { du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0] };
+        double length = sqrt( n[0] * n[0] + n[1] * n[1] + n[2] * n[2] );
+        if (length > 0) glNormal3f( n[0] / length, n[1] / length, n[2] / length ); /* else the one before it is the best there is */
+    }
+    /* The same place, and this call is the faster one on a Mac */
+    if (at[3] > 0) glVertex3f( at[0] / at[3], at[1] / at[3], at[2] / at[3] );
+    else glVertex4f( at[0], at[1], at[2], at[3] );
+}
+
+static double place( int i, int n, double from, double to ) { return i == n ? to : from + i * (to - from) / n; }
+static double gridu( int i ) { return place( i, maps->nu, maps->u0, maps->u1 ); }
+static double gridv( int j ) { return place( j, maps->nv, maps->v0, maps->v1 ); }
+
+void swl_coord1( double u ) { if (maps) point( maps->curve, u, 0 ); }
+void swl_coord2( double u, double v ) { if (maps) point( maps->surface, u, v ); }
+void swl_point1( int i ) { if (maps && maps->nu > 0) swl_coord1( gridu( i ) ); }
+void swl_point2( int i, int j ) { if (maps && maps->nu > 0 && maps->nv > 0) swl_coord2( gridu( i ), gridv( j ) ); }
+
+void swl_mesh1( GLenum mode, int from, int to )
+{
+    glBegin( mode == GL_POINT ? GL_POINTS : GL_LINE_STRIP );
+    for (int i = from; i <= to; i++) swl_point1( i );
+    glEnd();
+}
+
+void swl_mesh2( GLenum mode, int u0, int u1, int v0, int v1 )
+{
+    if (mode == GL_FILL)
+        for (int j = v0; j < v1; j++)
+        {
+            glBegin( GL_QUAD_STRIP );
+            for (int i = u0; i <= u1; i++) { swl_point2( i, j ); swl_point2( i, j + 1 ); }
+            glEnd();
+        }
+    else if (mode == GL_LINE)
+    {
+        for (int j = v0; j <= v1; j++)
+        {
+            glBegin( GL_LINE_STRIP );
+            for (int i = u0; i <= u1; i++) swl_point2( i, j );
+            glEnd();
+        }
+        for (int i = u0; i <= u1; i++)
+        {
+            glBegin( GL_LINE_STRIP );
+            for (int j = v0; j <= v1; j++) swl_point2( i, j );
+            glEnd();
+        }
+    }
+    else
+    {
+        glBegin( GL_POINTS );
+        for (int i = u0; i <= u1; i++)
+            for (int j = v0; j <= v1; j++) swl_point2( i, j );
+        glEnd();
+    }
+}
+
+/* Whether OpenGL remembers GL_AUTO_NORMAL. WineMetalGL accepts it, but always says that it is off. */
+static bool knows_normals( void )
+{
+    static int known; /* 0 = not tried yet */
+    GLint list = 0;
+    if (known) return known > 0;
+    glGetIntegerv( GL_LIST_INDEX, &list );
+    if (list) return true; /* trying would change the list */
+    glEnable( GL_AUTO_NORMAL );
+    known = glIsEnabled( GL_AUTO_NORMAL ) ? 1 : -1;
+    glDisable( GL_AUTO_NORMAL );
+    return known > 0;
+}
+
+/* At the start of each curve or surface: nothing is left of the one before it */
+void swl_start( void )
+{
+    bool surface;
+    if (!find( GL_MAP2_COLOR_4, &surface )) return;
+    for (int i = 0; i < KINDS; i++) maps->curve[i].on = maps->surface[i].on = maps->curve[i].made = maps->surface[i].made = false;
+    if (glIsEnabled( GL_AUTO_NORMAL )) maps->normals = Maps::YES;
+    else maps->normals = glIsEnabled( GL_LIGHTING ) && !knows_normals() ? Maps::UNLESS_GIVEN : Maps::NO;
+}
+SOURCE
+    cat > "$nurbs/swlnurbs.def" <<'SOURCE' || stop 'could not add the fix for drawing curves.'
+LIBRARY swlnurbs.dll
+EXPORTS
+gluBeginCurve
+gluBeginSurface
+gluBeginTrim
+gluDeleteNurbsRenderer
+gluEndCurve
+gluEndSurface
+gluEndTrim
+gluGetNurbsProperty
+gluLoadSamplingMatrices
+gluNewNurbsRenderer
+gluNurbsCallback
+gluNurbsCurve
+gluNurbsProperty
+gluNurbsSurface
+gluPwlCurve
+SOURCE
+    cat > "$nurbs/prepare.py" <<'SOURCE' || stop 'could not add the fix for drawing curves.'
+"""prepare.py FOLDER: changes libnurbs of Mesa's GLU so that problems in a drawing end only that drawing."""
+import os, sys
+
+def edit(name, changes):
+    path = os.path.join(sys.argv[1], name)
+    with open(path, encoding="utf-8") as file:
+        text = file.read()
+    for old, new, times in changes:
+        if text.count(old) != times:
+            sys.exit("%s: found %r %d times instead of %d" % (path, old, text.count(old), times))
+        text = text.replace(old, new)
+    with open(path, "w", encoding="utf-8") as file:
+        file.write(text)
+
+edit("internals/nurbstess.cc", [
+    # setjmp was called inside a function that had returned by the time of the jump
+    ("errval = ::mysetjmp( jumpbuffer );", "swl_begin(); swl_jump = &jumpbuffer->buf; errval = setjmp( jumpbuffer->buf );", 2),
+    ("\tdo_freecurveall( currentCurve );\n\tresetObjects();", "\tswl_jump = 0;\n\tdo_freecurveall( currentCurve );\n\tresetObjects();", 1),
+    ("    do_freeall( );\n    resetObjects();", "    swl_jump = 0;\n    do_freeall( );\n    resetObjects();", 1),
+    # An error left glBegin open and the saved state in place
+    ("} else {\n\tif( ! playBack ) endrender();\n\tdo_nurbserror( errval );", "} else {\n\tswl_restore();\n\tif( ! playBack ) endrender();\n\tdo_nurbserror( errval );", 1),
+    ("} else {\n\t    if( ! playBack ) endrender();\n\t    do_nurbserror( errval );", "} else {\n\t    swl_restore();\n\t    if( ! playBack ) endrender();\n\t    do_nurbserror( errval );", 1),
+    # A curve without valid data has no type
+    ("    assert( curve->curvetype != ct_none );\n\n    if( curve->curvetype == ct_nurbscurve ) {", "    if( curve->curvetype == ct_nurbscurve ) {", 1),
+])
+edit("nurbtess/directedLine.h", [
+    ("getPrev() {return prev;}", "getPrev() {swl_step(); return prev;}", 1),
+    ("getNext() {return next;}", "getNext() {swl_step(); return next;}", 1),
+])
+# The curve functions of OpenGL leave the current color, normal and texture place as they were; the ones of swleval.cc do not
+edit("interface/glsurfeval.cc", [("  else\n    {\n      glPushAttrib((GLbitfield) GL_EVAL_BIT);", "  else\n    {\n      glPushAttrib((GLbitfield) (GL_EVAL_BIT | GL_CURRENT_BIT));", 1)])
+edit("interface/glcurveval.cc", [("glPushAttrib((GLbitfield) GL_EVAL_BIT);", "glPushAttrib((GLbitfield) (GL_EVAL_BIT | GL_CURRENT_BIT));", 1)])
+SOURCE
+    cat > "$ROOT/scripts/swlauncher-nurbs.sh" <<'BUILD' && chmod +x "$ROOT/scripts/swlauncher-nurbs.sh" || stop 'could not add the fix for drawing curves.'
+#!/bin/zsh
+# swlauncher-nurbs.sh SOURCE WORK: builds WORK/swlnurbs.dll, the NURBS curves and surfaces that Wine's glu32.dll does not have.
+# SOURCE is Mesa's GLU, whose code for them is the original of SGI. Needs llvm-mingw on the PATH.
+set -eu
+here="${0:A:h}/patches/swlnurbs"
+mkdir -p "$2/nurbs" "$2/objects"
+tar -xJf "$1" -C "$2/nurbs" --strip-components 1
+cp "$here"/*.{h,cc,def} "$2/nurbs/"
+cd "$2/nurbs"
+python3 -I "$here/prepare.py" src/libnurbs
+print -l src/libnurbs/**/*.cc swlnurbs.cc swleval.cc | xargs -P 6 -n 1 /bin/sh -c 'x86_64-w64-mingw32-clang++ -O2 -w -DLIBRARYBUILD \
+    -include swlnurbs.h -fno-exceptions -fno-rtti -I. -Iinclude -Isrc/include -Isrc/libnurbs/internals -Isrc/libnurbs/interface \
+    -Isrc/libnurbs/nurbtess -c "$1" -o "../objects/$(basename "$1" .cc).o"' build
+x86_64-w64-mingw32-clang++ -shared -static -s -o ../swlnurbs.dll swlnurbs.def ../objects/*.o -lopengl32
+BUILD
     # The kit does not build these DLLs. The copies in the prefix have to match the ones of Wine.
     cat > "$ROOT/scripts/swlauncher-network.sh" <<'BUILD' && chmod +x "$ROOT/scripts/swlauncher-network.sh" || stop 'could not add the network fix.'
 #!/bin/zsh
-# Written by swlauncher, run by build-mac-gdi.sh: builds and installs wbemprox.dll, netprofm.dll and swlflush.dll.
+# Written by swlauncher, run by build-mac-gdi.sh: builds and installs wbemprox.dll, netprofm.dll, glu32.dll, swlnurbs.dll and swlflush.dll.
 set -eu
 source "${0:A:h}/env.sh"
 export PATH="$(sw_build_path "$(sw_mingw_bin)")" TMPDIR="$SW_BUILD_DIR/tmp"
-dlls=(dlls/wbemprox/x86_64-windows/wbemprox.dll dlls/netprofm/x86_64-windows/netprofm.dll)
+dlls=(dlls/wbemprox/x86_64-windows/wbemprox.dll dlls/netprofm/x86_64-windows/netprofm.dll dlls/glu32/x86_64-windows/glu32.dll)
 sw_native_build make -C "$1" -j"$(/usr/sbin/sysctl -n hw.ncpu)" $dlls >> "$ROOT/logs/winemac-gdi-build.log" 2>&1
 lib="$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" system="$WINEPREFIX/drive_c/windows/system32"
 install_dll() { # install_dll BUILT PLACE
@@ -1044,6 +1495,14 @@ install_dll() { # install_dll BUILT PLACE
     cp "$1" "$2.new"
     mv "$2.new" "$2"
 }
+# For NURBS curves and surfaces. Made before the first file changes, and in place before glu32.dll, which needs it.
+work="$(mktemp -d "$TMPDIR/swlnurbs.XXXXXX")"
+"$ROOT/scripts/swlauncher-nurbs.sh" "$ROOT/cache/glu-9.0.3.tar.xz" "$work" >> "$ROOT/logs/winemac-gdi-build.log" 2>&1
+install_dll "$work/swlnurbs.dll" "$lib/swlnurbs.dll"
+install_dll "$work/swlnurbs.dll" "$system/swlnurbs.dll"
+rm -r "$work"
+install_dll "$1/$dlls[3]" "$lib/glu32.dll"
+install_dll "$1/$dlls[3]" "$system/glu32.dll"
 install_dll "$1/$dlls[1]" "$lib/wbemprox.dll"
 install_dll "$1/$dlls[1]" "$system/wbem/wbemprox.dll"
 install_dll "$1/$dlls[2]" "$lib/netprofm.dll"
@@ -1081,12 +1540,13 @@ BUILD
             print "grep -q swlauncher_tree_changed \"$SRC/dlls/win32u/window.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-windows.patch\""
             print "grep -q swlauncherComeToFront \"$SRC/dlls/winemac.drv/cocoa_window.m\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-front.patch\""
             print "grep -q get_recent_adapters \"$SRC/dlls/netprofm/list.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-netlist.patch\""
+            print "grep -q swlnurbs \"$SRC/dlls/glu32/glu32.spec\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-glu32.patch\""
             found = 1
         }
         {print}
         END {if (!found) exit 1
             print "\"$ROOT/scripts/swlauncher-network.sh\" \"$OBJ\""
-            print "print " version " > \"$ROOT/.swlauncher-fixes-6\""}' version="$VERSION" \
+            print "print " version " > \"$ROOT/.swlauncher-fixes-7\""}' version="$VERSION" \
         "$build" > "$build.new" && cat "$build.new" > "$build" && rm "$build.new" || stop 'could not add the fixes.'
 }
 
@@ -1126,8 +1586,8 @@ update() {
         stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
     fi
     [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
-    say "Updated the fixes for Wine: $before -> $(fixes_version). SOLIDWORKS opens in front, and the Custom Properties tab should work."
-    emit finished "Updated to version $(fixes_version). SOLIDWORKS opens in front, and the Custom Properties tab should work."
+    say "Updated the fixes for Wine: $before -> $(fixes_version). SOLIDWORKS can draw NURBS curves, which ended it before. It opens in front, and the Custom Properties tab should work."
+    emit finished "Updated to version $(fixes_version). SOLIDWORKS can draw NURBS curves, which ended it before. It opens in front, and the Custom Properties tab should work."
 }
 
 # Record a problem inside SOLIDWORKS while it happens: problem/record.py, next to this script in the app.
