@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <GL/gl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #define N 200
 typedef void GLUn;
@@ -34,11 +35,13 @@ int main(int c,char**v){
  F(New,"gluNewNurbsRenderer")F(Del,"gluDeleteNurbsRenderer")F(BC,"gluBeginCurve")F(EC,"gluEndCurve")F(BS,"gluBeginSurface")F(ES,"gluEndSurface")F(BT,"gluBeginTrim")F(ET,"gluEndTrim")F(Prop,"gluNurbsProperty")F(Get,"gluGetNurbsProperty")F(Load,"gluLoadSamplingMatrices")F(Curve,"gluNurbsCurve")F(Surf,"gluNurbsSurface")F(Pwl,"gluPwlCurve")F(CB,"gluNurbsCallback")
  HWND w=CreateWindowA("static","t",WS_POPUP|WS_VISIBLE,0,0,N,N,0,0,0,0);HDC dc=GetDC(w);
  PIXELFORMATDESCRIPTOR p={sizeof p,1,PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL|PFD_DOUBLEBUFFER,PFD_TYPE_RGBA,24};p.cDepthBits=24;
- SetPixelFormat(dc,ChoosePixelFormat(dc,&p),&p);HGLRC rc=wglCreateContext(dc);wglMakeCurrent(dc,rc);
- printf("%s\n",(const char*)glGetString(GL_VERSION));glViewport(0,0,N,N);glDrawBuffer(GL_BACK);glReadBuffer(GL_BACK);
+ SetPixelFormat(dc,ChoosePixelFormat(dc,&p),&p);HGLRC rc=wglCreateContext(dc);if(!getenv("NURBS_NO_GL"))wglMakeCurrent(dc,rc);
+ const char*gl=(const char*)glGetString(GL_VERSION);printf("OpenGL: %s\n",gl?gl:"none");fflush(stdout);glViewport(0,0,N,N);glDrawBuffer(GL_BACK);glReadBuffer(GL_BACK);
  GLUn*n=New();check(n!=0,"renderer made",0);if(!n)return 1;
  GLfloat f=0;Prop(n,100203,25);Get(n,100203,&f);check(f==25,"sampling tolerance kept",f);
  Prop(n,100204,100012);Get(n,100204,&f);check(f==100012,"display mode kept",f);
+ /* the Macs of GitHub have no OpenGL: these three are what ended SOLIDWORKS, and the most that can be tried there */
+ if(!gl){Del(n);printf(bad?"%d FAILED\n":"PASSED WITHOUT DRAWING\n",bad);return bad;}
  CB(n,100103,(void(CALLBACK*)(void))onerr);
  Prop(n,100203,5);
  /* the rational quarter circle, radius .5 */

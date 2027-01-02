@@ -104,8 +104,10 @@ with_fixes() { # with_fixes NAME
     if wants windows; then windows "$1"; fi
     if wants freeze; then freeze "$1" 'threads=8 of 8 calls=* swlflush=1'; freeze "$1" 'threads=8 of 8 calls=* swlflush=1'; fi
     if wants nurbs; then
-        nurbs "$1"; [[ "$drawn" == 'ALL PASSED' ]] || { tail -20 "$work/err"; fail 'NURBS curves and surfaces are not drawn'; }
-        nurbs "$1, random shapes" 10 7; [[ "$drawn" == 'ALL PASSED' ]] || { tail -20 "$work/err"; fail 'random NURBS shapes'; }
+        nurbs "$1"; [[ "$drawn" == ('ALL PASSED'|'PASSED WITHOUT DRAWING') ]] || { tail -20 "$work/err"; fail 'NURBS curves and surfaces are not drawn'; }
+        if [[ "$drawn" == 'ALL PASSED' ]]; then
+            nurbs "$1, random shapes" 10 7; [[ "$drawn" == 'ALL PASSED' ]] || { tail -20 "$work/err"; fail 'random NURBS shapes'; }
+        fi
     fi
 }
 
@@ -134,7 +136,7 @@ if wants windows; then windows 'without the fix'; slow_walk=$walk slow_lookup=$l
 # Without the fix it may or may not get stuck here, so only look which function it used.
 if wants freeze; then freeze 'without the fix' '(|threads=* swlflush=0)'; fi
 
-if wants nurbs; then nurbs 'without the fix'; [[ "$drawn" != 'ALL PASSED' ]] || fail 'the test no longer sees the missing NURBS functions'; fi
+if wants nurbs; then nurbs 'without the fix'; [[ "$drawn" != *PASSED* ]] || fail 'the test no longer sees the missing NURBS functions'; fi
 
 started=$SECONDS
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update
