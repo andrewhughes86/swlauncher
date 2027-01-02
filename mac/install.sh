@@ -41,7 +41,7 @@ VOLUME=/Volumes/SWWine
 # app from there and builds it on this Mac, until the branch has no mac/test-version any more.
 CHANNEL="$MINE/channel"
 SOURCE=https://raw.githubusercontent.com/andrewhughes86/swlauncher
-FIXED="$ROOT/.swlauncher-fixes-7" # made when the fixes below are built in; Setup.swift looks for it
+FIXED="$ROOT/.swlauncher-fixes-8" # made when the fixes below are built in; Setup.swift looks for it
 FIREFOX=
 for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
     if [ -z "$FIREFOX" ] && [ -x "$app/Contents/MacOS/firefox" ]; then FIREFOX="$app"; fi
@@ -140,7 +140,7 @@ download() {
 # The kit builds Wine on this Mac. Give it some more patches. Without the first, the panels of .NET add-ins show
 # stripes while they scroll. The kit has the same fix, but only for the System Options window.
 add_fixes() {
-    local build="$ROOT/scripts/build-mac-gdi.sh"
+    local build="$ROOT/scripts/build-mac-gdi.sh" buttons="$ROOT/scripts/build-button-capture.sh"
     cat > "$ROOT/scripts/patches/swlauncher-scroll.patch" <<'PATCH' || stop 'could not add the scrolling fix.'
 --- a/dlls/win32u/dce.c
 +++ b/dlls/win32u/dce.c
@@ -1032,6 +1032,39 @@ PYTHON
              /* Cocoa may adjust the frame when the window is ordered onto the screen.
                 Generate a frame-changed event just in case.  The back end will ignore
 PATCH
+    # SOLIDWORKS captures the buttons for sketch relations while the mouse is over them. The kit handles that for OK and Cancel only.
+    cat > "$ROOT/scripts/patches/swlauncher-relations.patch" <<'PATCH' || stop 'could not add the fix for the relation buttons.'
+--- a/dlls/comctl32_v6/button.c
++++ b/dlls/comctl32_v6/button.c
+@@ -58,13 +58,26 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(button);
+ 
++/* swlauncher: the buttons that draw themselves in the PropertyManager, such as those for sketch relations, are
++ * captured while the mouse is over them too. Without this, no click on them counts. */
++static BOOL swlauncher_property_button(HWND hwnd)
++{
++    WCHAR caption[32];
++    HWND parent, page;
++
++    return (GetWindowLongW(hwnd, GWL_STYLE) & (WS_CHILD | BS_TYPEMASK)) == (WS_CHILD | BS_OWNERDRAW) &&
++        (parent = GetParent(hwnd)) && (page = GetParent(parent)) &&
++        GetWindowTextW(page, caption, ARRAY_SIZE(caption)) && !wcscmp(caption, L"dvePage ScrollView");
++}
++
+ /* Scoped compatibility experiment: avoid a redundant capture notification in
+  * SOLIDWORKS PropertyManager's already-captured confirmation buttons. */
+ static BOOL sw_keep_button_capture(HWND hwnd)
+ {
+     WCHAR enabled[2], path[MAX_PATH], *base;
+     int id = GetDlgCtrlID(hwnd);
+-    if ((id != 4900 && id != 4903) || GetCapture() != hwnd) return FALSE;
++    if (GetCapture() != hwnd) return FALSE;
++    if ((id != 4900 && id != 4903) && !swlauncher_property_button(hwnd)) return FALSE;
+     if (GetEnvironmentVariableW(L"SW_BUTTON_CAPTURE_GUARD", enabled, 2) != 1 || enabled[0] != '1')
+         return FALSE;
+     if (!GetModuleFileNameW(NULL, path, MAX_PATH)) return FALSE;
+PATCH
     cat > "$ROOT/scripts/patches/swlauncher-glu32.patch" <<'PATCH' || stop 'could not add the fix for drawing curves.'
 --- a/dlls/glu32/glu32.spec
 +++ b/dlls/glu32/glu32.spec
@@ -1545,9 +1578,18 @@ BUILD
         }
         {print}
         END {if (!found) exit 1
-            print "\"$ROOT/scripts/swlauncher-network.sh\" \"$OBJ\""
-            print "print " version " > \"$ROOT/.swlauncher-fixes-7\""}' version="$VERSION" \
+            print "\"$ROOT/scripts/swlauncher-network.sh\" \"$OBJ\""}' \
         "$build" > "$build.new" && cat "$build.new" > "$build" && rm "$build.new" || stop 'could not add the fixes.'
+    # The kit runs this one last, so it also writes down that everything is done.
+    awk '/swlauncher/ {next}
+        /^mingw_bin=/ {
+            print "grep -q swlauncher_property_button \"$SRC/dlls/comctl32_v6/button.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-relations.patch\""
+            found = 1
+        }
+        {print}
+        END {if (!found) exit 1
+            print "print " version " > \"$ROOT/.swlauncher-fixes-8\""}' version="$VERSION" \
+        "$buttons" > "$buttons.new" && cat "$buttons.new" > "$buttons" && rm "$buttons.new" || stop 'could not add the fix for the relation buttons.'
 }
 
 # Build the fix into an installed SOLIDWORKS. Only Wine's own files change.
@@ -1581,13 +1623,14 @@ update() {
         scripts/01-storage.sh --existing
         source scripts/env.sh
         [[ -f "$SW_BUILD_DIR/obj-wine-$WINE_VERSION/Makefile" ]] || SW_BUILD_ONLY=1 scripts/build-shell32.sh
-        scripts/build-mac-gdi.sh' update "$ROOT" < /dev/null; then
-        tail -n 20 "$ROOT/logs/winemac-gdi-build.log" 2>/dev/null
+        scripts/build-mac-gdi.sh
+        scripts/build-button-capture.sh' update "$ROOT" < /dev/null; then
+        tail -n 20 "$ROOT/logs/winemac-gdi-build.log" "$ROOT/logs/button-capture-build.log" 2>/dev/null
         stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
     fi
     [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
-    say "Updated the fixes for Wine: $before -> $(fixes_version). SOLIDWORKS can draw NURBS curves, which ended it before. It opens in front, and the Custom Properties tab should work."
-    emit finished "Updated to version $(fixes_version). SOLIDWORKS can draw NURBS curves, which ended it before. It opens in front, and the Custom Properties tab should work."
+    say "Updated the fixes for Wine: $before -> $(fixes_version). The buttons for sketch relations should work now."
+    emit finished "Updated to version $(fixes_version). The buttons for sketch relations should work now."
 }
 
 # Record a problem inside SOLIDWORKS while it happens: problem/record.py, next to this script in the app.

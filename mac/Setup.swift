@@ -114,14 +114,14 @@ final class Model: ObservableObject {
     /// The version whose fixes are built into Wine; the same rules as fixes_version in install.sh.
     var fixesVersion: String {
         func file(_ name: String) -> String? { try? String(contentsOf: kit.appendingPathComponent(name), encoding: .utf8) }
-        if let text = (file(".swlauncher-fixes-7") ?? file(".swlauncher-fixes-6") ?? file(".swlauncher-fixes-5") ?? file(".swlauncher-fixes-4") ?? file(".swlauncher-fixes-3") ?? file(".swlauncher-fixes-2"))?.trimmingCharacters(in: .whitespacesAndNewlines) { return text.isEmpty ? "0.5.0" : text }
+        if let text = (file(".swlauncher-fixes-8") ?? file(".swlauncher-fixes-7") ?? file(".swlauncher-fixes-6") ?? file(".swlauncher-fixes-5") ?? file(".swlauncher-fixes-4") ?? file(".swlauncher-fixes-3") ?? file(".swlauncher-fixes-2"))?.trimmingCharacters(in: .whitespacesAndNewlines) { return text.isEmpty ? "0.5.0" : text }
         return file(".swlauncher-scroll") != nil ? "0.4.0" : "none"
     }
 
     /// install.sh leaves these files: the first when it made the folder, the second when its fixes are built in.
     var updateReady: Bool {
         installed && FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher").path)
-            && !FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher-fixes-7").path)
+            && !FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher-fixes-8").path)
     }
 
     private let script = Bundle.main.path(forResource: "install", ofType: "sh") ?? ""
@@ -600,7 +600,7 @@ struct ContentView: View {
         heading(model.installed ? "SOLIDWORKS is installed" : "Install SOLIDWORKS for Makers")
         if model.installed {
             if model.updateReady && !model.running {
-                card("There is an update for Wine: \(model.fixesVersion) \u{2192} \(version)", "Against the \u{201C}Assertion failed\u{201D} message about glu32: SOLIDWORKS can draw NURBS curves now. It also opens in front of other windows, and the Custom Properties tab should work. The update also has the earlier fixes, if you do not have them yet. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
+                card("There is an update for Wine: \(model.fixesVersion) \u{2192} \(version)", "The buttons for sketch relations, such as Horizontal and Parallel, should work now. The update also has the earlier fixes, if you do not have them yet. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
                 Button("Update") { model.start() }
             }
             tiles
