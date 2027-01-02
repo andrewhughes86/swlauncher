@@ -14,6 +14,7 @@
 #   install.sh replace-app PID   what the app's "Check for updates" runs: download the newest app, wait
 #                         until the open one (PID) has quit, put the new one in place and open it
 #   install.sh force-quit end a SOLIDWORKS that hangs, and everything that belongs to it
+#   install.sh record     record a problem in SOLIDWORKS while it happens, and send it to your own GitHub account
 #   install.sh report     prepare a report and open the page to paste it into
 #
 # Written for the bash 3.2 that macOS ships.
@@ -34,6 +35,10 @@ RELEASES=https://github.com/andrewhughes86/swlauncher/releases/latest
 RELEASE=$RELEASES/download
 BUTTON="$HOME/Desktop/Send SOLIDWORKS Report.command"
 VOLUME=/Volumes/SWWine
+# Test versions, only for a Mac where this file exists: it names a branch on GitHub. "Check for updates" then takes the
+# app from there and builds it on this Mac, until the branch has no mac/test-version any more.
+CHANNEL="$MINE/channel"
+SOURCE=https://raw.githubusercontent.com/andrewhughes86/swlauncher
 FIXED="$ROOT/.swlauncher-fixes-5" # made when the fixes below are built in; Setup.swift looks for it
 FIREFOX=
 for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
@@ -1068,6 +1073,30 @@ update() {
     emit finished "Updated to version $(fixes_version). Parts turn more smoothly, and SOLIDWORKS should no longer freeze."
 }
 
+# Record a problem inside SOLIDWORKS while it happens: problem/record.py, next to this script in the app.
+record() {
+    local here work gh='' candidate n=0
+    here="$(cd "$(dirname "$0")" && pwd)/problem"
+    [ -d "$APP" ] && [ -f "$ROOT/scripts/env.sh" ] && [ -f "$here/record.py" ] || stop 'SOLIDWORKS is not installed here.'
+    if ps -axo args= | grep -q '[p]roblem/record[.]py'; then stop 'a recording is already running.'; fi
+    while ps -axo comm= | grep -q 'SolidWorksWine/.*/wineserver$'; do
+        [ "$n" -lt 45 ] || stop 'SOLIDWORKS is still open. Save your work, quit it (or use Force Quit), then click Record a problem again.'
+        [ "$n" != 0 ] || ! ps -axo args= | grep -i '[s]ldworks[.]exe' > /dev/null || stop 'SOLIDWORKS is open. Save your work, quit it, then click Record a problem again.'
+        n=$((n + 1)); sleep 2
+    done
+    for candidate in /opt/homebrew/bin/gh /usr/local/bin/gh "$HOME/.local/bin/gh" "$(command -v gh)"; do
+        if [ -z "$gh" ] && [ -x "$candidate" ] && "$candidate" auth status > /dev/null 2>&1; then gh="$candidate"; fi
+    done
+    work="$(mktemp -d /private/tmp/swl-problem.XXXXXX)" || stop 'could not make a temporary folder.'
+    PATH="/usr/bin:/bin:/usr/sbin:/sbin" /bin/zsh -c '
+        set -e
+        "$2/scripts/01-storage.sh" --existing > /dev/null
+        source "$2/scripts/env.sh"
+        "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -o "$5/watch.exe" "$1/watch.c" -luser32
+        exec caffeinate -di python3 "$1/record.py" "$4" "$2" "$3" "$5"' record "$here" "$ROOT" "$APP" "$gh" "$work" < /dev/null 2>> "$LOG" \
+        || stop "the recording did not work. Details: $LOG"
+}
+
 # End SOLIDWORKS without asking it. After its window closes, parts of it can hang, and the launcher
 # refuses to open it again until they are gone. Only three kinds of programs are ended: those of the
 # SolidWorks app, those of Wine's server for SOLIDWORKS, and those that run from this copy of Wine.
@@ -1301,8 +1330,45 @@ engine() {
         exec caffeinate -i /bin/zsh "$ROOT/scripts/install-guided.sh"
 }
 
+# The commit that the test branch is at. Files of a commit never come from an old cache.
+test_commit() {
+    local branch commit
+    branch="$(head -n 1 "$CHANNEL" 2>/dev/null)"
+    case "$branch" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+    commit="$(curl --proto '=https' -fsSL --max-time 20 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/andrewhughes86/swlauncher/commits/$branch" 2>/dev/null)"
+    case "$commit" in ''|*[!0-9a-f]*) commit="$branch" ;; esac
+    printf '%s\n' "$commit"
+}
+
+test_version() { # test_version [COMMIT]: nothing when there is no test version for this Mac
+    local commit="${1:-}" found
+    [ -n "$commit" ] || commit="$(test_commit)" || return 0
+    found="$(curl --proto '=https' -fsSL --max-time 20 "$SOURCE/$commit/mac/test-version" 2>/dev/null)" || return 0
+    case "$found" in [0-9]*) case "$found" in *[!0-9.]*) ;; *) printf '%s\n' "$found" ;; esac ;; esac
+}
+
+build_app() { # build_app WORK: the test version, built on this Mac
+    local commit file
+    commit="$(test_commit)" || stop 'could not find the test version.'
+    say 'Downloading and building the test version. This takes about a minute'
+    xcrun --find swiftc > /dev/null 2>&1 || { rm -rf "$1"; stop "Apple's Command Line Tools are missing. Run  xcode-select --install  in Terminal first."; }
+    mkdir "$1/source"
+    curl --proto '=https' -fsSL --retry 2 -o "$1/source/files" "$SOURCE/$commit/mac/files" || { rm -rf "$1"; stop 'the download failed. Check the internet connection and run this again.'; }
+    while IFS= read -r file; do
+        case "$file" in ''|/*|*..*|*[!A-Za-z0-9._/-]*) rm -rf "$1"; stop 'the list of files is damaged.' ;; esac
+        mkdir -p "$1/source/$(dirname "$file")"
+        curl --proto '=https' -fsSL --retry 2 -o "$1/source/$file" "$SOURCE/$commit/$file" < /dev/null || { rm -rf "$1"; stop "could not download $file."; }
+    done < "$1/source/files"
+    if ! SWL_TEST_VERSION="$(test_version "$commit")" bash "$1/source/mac/build.sh" > "$MINE/build.log" 2>&1 < /dev/null; then
+        grep 'error' "$MINE/build.log" | head -n 15
+        rm -rf "$1"; stop "the test version could not be built, so nothing was changed. Details: $MINE/build.log"
+    fi
+    mv "$1/source/dist-mac/SOLIDWORKS Setup.app" "$1/"
+}
+
 # Download the newest app into the folder WORK and check it. Deletes WORK if that fails.
 fetch_app() { # fetch_app WORK
+    if [ -n "$(test_version)" ]; then build_app "$1"; return; fi
     say 'Downloading SOLIDWORKS Setup'
     if ! curl --proto '=https' -fsSL --retry 3 -o "$1/SOLIDWORKS-Setup-mac.zip" "$RELEASE/SOLIDWORKS-Setup-mac.zip" ||
         ! curl --proto '=https' -fsSL --retry 3 -o "$1/SHA256SUMS" "$RELEASE/SHA256SUMS"; then
@@ -1316,6 +1382,8 @@ fetch_app() { # fetch_app WORK
 
 latest() { # GitHub sends "latest" on to the page of the newest release; its address ends in the version
     local page
+    page="$(test_version)"
+    if [ -n "$page" ]; then say "$page"; return 0; fi
     page="$(curl --proto '=https' -fsSLI --retry 2 --max-time 20 -o /dev/null -w '%{url_effective}' "$RELEASES")" || return 1
     case "$page" in */tag/v[0-9]*) say "${page##*/tag/v}" ;; *) return 1 ;; esac
 }
@@ -1365,7 +1433,7 @@ get_app() {
     old="$(setup_version)" new="$(plist_version "$work/SOLIDWORKS Setup.app")"
     versions "$new"
     # GitHub's "latest" link lags behind a new release for a few minutes.
-    [ "$new" = "$VERSION" ] || say "Version $VERSION is not ready to download yet, so this is $new. Run this again later."
+    [ "$new" = "$VERSION" ] || [ -f "$CHANNEL" ] || say "Version $VERSION is not ready to download yet, so this is $new. Run this again later."
     rm -rf "$SETUP"
     mv "$work/SOLIDWORKS Setup.app" "$SETUP" || stop "could not create $SETUP."
     rm -rf "$work"
@@ -1441,6 +1509,7 @@ case "${1:-app}" in
     latest) latest || stop 'could not reach GitHub. Check the internet connection.' ;;
     replace-app) replace_app "${2:-}" ;;
     force-quit) force_quit ;;
+    record) record ;;
     report) [ "$(uname -s)" = Darwin ] || stop 'this script is for macOS.'; report ;;
     *) say 'Usage: install.sh [terminal|update|version|check|download|force-quit|report]'; exit 2 ;;
 esac

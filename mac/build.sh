@@ -6,10 +6,13 @@ out=../dist-mac
 app="$out/SOLIDWORKS Setup.app"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)"
 grep -qx "VERSION=$version" install.sh || { echo 'Cargo.toml and mac/install.sh name different versions'; exit 1; }
+# A version between two releases, for one Mac: see CHANNEL in install.sh.
+[ -z "${SWL_TEST_VERSION:-}" ] || version="$SWL_TEST_VERSION"
 rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$out/icon.iconset"
 swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos15.0 -o "$app/Contents/MacOS/setup" Setup.swift
 cp install.sh ../LICENSE "$app/Contents/Resources/"
+cp -R problem "$app/Contents/Resources/"
 for size in 16 32 128 256 512; do
     sips -z $size $size icon.png --out "$out/icon.iconset/icon_${size}x$size.png" > /dev/null
     sips -z $((size * 2)) $((size * 2)) icon.png --out "$out/icon.iconset/icon_${size}x$size@2x.png" > /dev/null

@@ -100,6 +100,7 @@ final class Model: ObservableObject {
     @Published var updating = false
     @Published var forcing = false
     @Published var renewing = false // looking for a new version of this app, or downloading it
+    @Published var recording = false
     @Published var notice = "" // the result of the last Force Quit or look for updates
     @Published var trackpad = (try? String(contentsOf: trackpadFile, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 25 {
         didSet {
@@ -455,6 +456,27 @@ final class Model: ObservableObject {
         if updateReady { start() } else { notice = "Updated to version \(version)." }
     }
 
+    /// install.sh asks and explains in small windows of its own; its last line is the result.
+    func recordProblem() {
+        guard !recording else { return }
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [script, "record"]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = out
+        p.standardError = out
+        (recording, notice) = (true, "Recording. Follow the small window that opens.")
+        do { try p.run() } catch { (recording, notice) = (false, "It did not work: \(error.localizedDescription)"); return }
+        DispatchQueue.global().async { [weak self] in
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let last = text.split(separator: "\n").last.map(String.init) ?? ""
+            DispatchQueue.main.async {
+                self?.recording = false
+                self?.notice = last
+            }
+        }
+    }
+
     func makeReport() {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -666,7 +688,7 @@ struct ContentView: View {
                     .buttonStyle(Tile(color: .accentColor)).keyboardShortcut(.defaultAction)
                 Button { model.forceQuit() } label: { Label(model.forcing ? "Closing\nSOLIDWORKS" : "Force Quit\nSOLIDWORKS", systemImage: "xmark.octagon.fill") }
                     .buttonStyle(Tile(color: .red))
-                VStack(alignment: .leading, spacing: 8) { finderButton; reportButton; updatesButton }
+                VStack(alignment: .leading, spacing: 8) { finderButton; reportButton; recordButton; updatesButton }
             }
             .disabled(model.forcing || model.running || model.renewing)
             if !model.notice.isEmpty { text(model.notice).foregroundStyle(.secondary) }
@@ -675,6 +697,7 @@ struct ContentView: View {
 
     private var finderButton: some View { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([solidworks]) } }
     private var stopButton: some View { Button("Stop") { model.stop() } }
+    private var recordButton: some View { Button("Record a problem") { model.recordProblem() }.disabled(model.recording) }
     private var updatesButton: some View { Button("Check for updates") { model.checkForUpdates() } }
     private var reportButton: some View { Button("Make a report…") { model.makeReport() } }
 
