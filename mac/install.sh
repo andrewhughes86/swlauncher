@@ -1915,6 +1915,7 @@ replace_app() { # replace_app PID
     fetch_app "$work"
     trap '' HUP PIPE
     say READY
+    unset SWL_REPLACE # for the test on GitHub: "open" hands it on, and the new app would update itself once more
     exec >> "$LOG" 2>&1 < /dev/null
     chmod 600 "$LOG"
     while kill -0 "$1" 2>/dev/null; do
