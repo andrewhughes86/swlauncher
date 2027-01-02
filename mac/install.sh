@@ -3,7 +3,7 @@
 # https://github.com/lazy-jubei/solidworks-maker-mac (LGPL-2.1-or-later), runs its installer and
 # keeps a log. If something fails it prepares a report with sign-in details removed.
 #
-#   install.sh            download "SOLIDWORKS Setup", the app with the windows, and open it
+#   install.sh            download "SWLauncher", the app with the windows, and open it
 #   install.sh engine     what that app runs (see Setup.swift)
 #   install.sh terminal   install without the app, in this Terminal window
 #   install.sh update     add newer fixes to an installed SOLIDWORKS
@@ -32,7 +32,9 @@ MINE="$HOME/Library/Application Support/swlauncher-mac"
 LOG="$MINE/install.log"
 REPORT="$MINE/report.txt"
 APP="$HOME/Applications/SolidWorks.app"
-SETUP="$HOME/Applications/SOLIDWORKS Setup.app"
+SETUP="$HOME/Applications/SWLauncher.app"
+# Its name up to 0.6.2. In the download it still has that name, because those versions look for it when they update.
+OLD_SETUP="$HOME/Applications/SOLIDWORKS Setup.app"
 RELEASES=https://github.com/andrewhughes86/swlauncher/releases/latest
 RELEASE=$RELEASES/download
 BUTTON="$HOME/Desktop/Send SOLIDWORKS Report.command"
@@ -41,7 +43,7 @@ VOLUME=/Volumes/SWWine
 # app from there and builds it on this Mac, until the branch has no mac/test-version any more.
 CHANNEL="$MINE/channel"
 SOURCE=https://raw.githubusercontent.com/andrewhughes86/swlauncher
-FIXED="$ROOT/.swlauncher-fixes-8" # made when the fixes below are built in; Setup.swift looks for it
+FIXED="$ROOT/.swlauncher-fixes-9" # made when the fixes below are built in; Setup.swift looks for it
 FIREFOX=
 for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
     if [ -z "$FIREFOX" ] && [ -x "$app/Contents/MacOS/firefox" ]; then FIREFOX="$app"; fi
@@ -60,7 +62,12 @@ ask() { # ask QUESTION: Return continues, anything else stops
 
 plist_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist" 2>/dev/null; }
 
-setup_version() { plist_version "$SETUP" || say 'not installed'; }
+setup_version() { plist_version "$SETUP" || plist_version "$OLD_SETUP" || say 'not installed'; }
+
+remove_old_setup() { # the app under its old name, once the new one is in place
+    [ -d "$SETUP" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD_SETUP/Contents/Info.plist" 2>/dev/null)" = io.github.swlauncher.Setup ] || return 0
+    rm -rf "$OLD_SETUP"
+}
 
 # The version whose fixes are built into Wine. The first ones did not write their number down.
 fixes_version() {
@@ -82,7 +89,7 @@ versions() { # versions [NEW]: NEW is the version of the app that was downloaded
     [ ! -f "$FIXED" ] || fixes="$(fixes_version)"
     say ''
     printf '%-20s %-16s %s\n' '' Installed New \
-        'SOLIDWORKS Setup' "$(setup_version)" "${1:-$VERSION}" \
+        'SWLauncher' "$(setup_version)" "${1:-$VERSION}" \
         'Fixes for Wine' "$(fixes_version)" "$fixes"
     say ''
 }
@@ -1032,6 +1039,63 @@ PYTHON
              /* Cocoa may adjust the frame when the window is ordered onto the screen.
                 Generate a frame-changed event just in case.  The back end will ignore
 PATCH
+    # A browser page that is not shown must not take the keyboard, or shortcuts go nowhere.
+    cat > "$ROOT/scripts/patches/swlauncher-focus.patch" <<'PATCH' || stop 'could not add the fix for keyboard shortcuts.'
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -2235,6 +2235,22 @@
+     return prev;
+ }
+ 
++/* swlauncher: the 3DEXPERIENCE page of SOLIDWORKS takes the keyboard when it has loaded, also while its tab is not
++ * shown. Keyboard shortcuts then went to a window that nobody sees, until a click somewhere took the keyboard back. */
++BOOL swlauncher_hidden_browser( HWND hwnd )
++{
++    static const WCHAR browser[] = u"Chrome_WidgetWin_1";
++    WCHAR buffer[64];
++    UNICODE_STRING name = { .Buffer = buffer, .MaximumLength = sizeof(buffer) };
++    const WCHAR *image = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer, *base;
++
++    if (!hwnd || !image) return FALSE;
++    base = wcsrchr( image, '\\' );
++    if (wcsicmp( base ? base + 1 : image, u"sldworks.exe" )) return FALSE;
++    return NtUserGetClassName( hwnd, FALSE, &name ) == ARRAY_SIZE(browser) - 1 &&
++           !memcmp( buffer, browser, sizeof(browser) - sizeof(WCHAR) ) && !is_window_visible( hwnd );
++}
++
+ /*****************************************************************
+  *           NtUserSetFocus  (win32u.@)
+  */
+@@ -2255,6 +2271,7 @@
+             return 0;
+         }
+         if (hwnd == previous) return previous;  /* nothing to do */
++        if (swlauncher_hidden_browser( hwnd )) return 0;
+         for (;;)
+         {
+             HWND parent;
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -5085,7 +5085,7 @@
+ 
+         /* Revert focus to parent */
+         hFocus = get_focus();
+-        if (hwnd == hFocus)
++        if (hwnd == hFocus || (is_child( hwnd, hFocus ) && swlauncher_hidden_browser( hFocus )))
+         {
+             HWND parent = NtUserGetAncestor(hwnd, GA_PARENT);
+             if (parent == get_desktop_window()) parent = 0;
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -295,6 +295,7 @@
+ extern BOOL is_window_enabled( HWND hwnd );
+ extern BOOL is_window_unicode( HWND hwnd );
+ extern BOOL is_window_visible( HWND hwnd );
++extern BOOL swlauncher_hidden_browser( HWND hwnd );
+ extern BOOL is_zoomed( HWND hwnd );
+ extern BOOL set_window_pixel_format( HWND hwnd, int format, BOOL internal );
+ extern int get_window_pixel_format( HWND hwnd );
+PATCH
     # SOLIDWORKS captures the buttons for sketch relations while the mouse is over them. The kit handles that for OK and Cancel only.
     cat > "$ROOT/scripts/patches/swlauncher-relations.patch" <<'PATCH' || stop 'could not add the fix for the relation buttons.'
 --- a/dlls/comctl32_v6/button.c
@@ -1571,6 +1635,7 @@ BUILD
             print "grep -q \"Report the first type before the folder\" \"$SRC/dlls/comdlg32/itemdlg.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-open.patch\""
             print "grep -q \"Only adapters in use\" \"$SRC/dlls/wbemprox/builtin.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-network.patch\""
             print "grep -q swlauncher_tree_changed \"$SRC/dlls/win32u/window.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-windows.patch\""
+            print "grep -q swlauncher_hidden_browser \"$SRC/dlls/win32u/input.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-focus.patch\""
             print "grep -q swlauncherComeToFront \"$SRC/dlls/winemac.drv/cocoa_window.m\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-front.patch\""
             print "grep -q get_recent_adapters \"$SRC/dlls/netprofm/list.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-netlist.patch\""
             print "grep -q swlnurbs \"$SRC/dlls/glu32/glu32.spec\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-glu32.patch\""
@@ -1588,7 +1653,7 @@ BUILD
         }
         {print}
         END {if (!found) exit 1
-            print "print " version " > \"$ROOT/.swlauncher-fixes-8\""}' version="$VERSION" \
+            print "print " version " > \"$ROOT/.swlauncher-fixes-9\""}' version="$VERSION" \
         "$buttons" > "$buttons.new" && cat "$buttons.new" > "$buttons" && rm "$buttons.new" || stop 'could not add the fix for the relation buttons.'
 }
 
@@ -1629,8 +1694,8 @@ update() {
         stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
     fi
     [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
-    say "Updated the fixes for Wine: $before -> $(fixes_version). The buttons for sketch relations should work now."
-    emit finished "Updated to version $(fixes_version). The buttons for sketch relations should work now."
+    say "Updated the fixes for Wine: $before -> $(fixes_version). Keyboard shortcuts should work right after SOLIDWORKS opens, and the buttons for sketch relations work."
+    emit finished "Updated to version $(fixes_version). Keyboard shortcuts should work right after SOLIDWORKS opens, and the buttons for sketch relations work."
 }
 
 # Record a problem inside SOLIDWORKS while it happens: problem/record.py, next to this script in the app.
@@ -1930,7 +1995,7 @@ build_app() { # build_app WORK: the test version, built on this Mac
 # Download the newest app into the folder WORK and check it. Deletes WORK if that fails.
 fetch_app() { # fetch_app WORK
     if [ -n "$(test_version)" ]; then build_app "$1"; return; fi
-    say 'Downloading SOLIDWORKS Setup'
+    say 'Downloading SWLauncher'
     if ! curl --proto '=https' -fsSL --retry 3 -o "$1/SOLIDWORKS-Setup-mac.zip" "$RELEASE/SOLIDWORKS-Setup-mac.zip" ||
         ! curl --proto '=https' -fsSL --retry 3 -o "$1/SHA256SUMS" "$RELEASE/SHA256SUMS"; then
         rm -rf "$1"; stop 'the download failed. Check the internet connection and run this again.'
@@ -1963,23 +2028,24 @@ replace_app() { # replace_app PID
     chmod 600 "$LOG"
     while kill -0 "$1" 2>/dev/null; do
         waited=$((waited + 1))
-        if [ "$waited" -gt 120 ]; then rm -rf "$work"; stop 'SOLIDWORKS Setup did not quit, so it was not updated.'; fi
+        if [ "$waited" -gt 120 ]; then rm -rf "$work"; stop 'SWLauncher did not quit, so it was not updated.'; fi
         sleep 0.5
     done
     if [ -e "$SETUP" ] && ! mv "$SETUP" "$work/old.app"; then
-        rm -rf "$work"; open "$SETUP"; stop 'the old SOLIDWORKS Setup could not be moved away.'
+        rm -rf "$work"; open "$SETUP" 2>/dev/null || open "$OLD_SETUP"; stop 'the old SWLauncher could not be moved away.'
     fi
     if ! mv "$work/SOLIDWORKS Setup.app" "$SETUP"; then
         [ ! -e "$work/old.app" ] || mv "$work/old.app" "$SETUP"
-        open "$SETUP"; stop 'the new SOLIDWORKS Setup could not be put in place. The old one is back.'
+        open "$SETUP" 2>/dev/null || open "$OLD_SETUP"; stop 'the new SWLauncher could not be put in place. The old one is back.'
     fi
     rm -rf "$work"
-    say "Updated SOLIDWORKS Setup to $(setup_version)."
+    remove_old_setup
+    say "Updated SWLauncher to $(setup_version)."
     for waited in 1 2 3 4 5; do # macOS can need a moment to notice that the old one is gone
         open "$SETUP" --args --updated && return 0
         sleep 1
     done
-    stop 'the new SOLIDWORKS Setup did not open. Open it from the Applications folder in your home folder.'
+    stop 'the new SWLauncher did not open. Open it from the Applications folder in your home folder.'
 }
 
 # Files that curl fetches are not quarantined, so macOS opens the app without a developer signature.
@@ -1987,7 +2053,10 @@ get_app() {
     [ -d "$APP" ] || check # an installed SOLIDWORKS has used up some of the space that check asks for
     mkdir -p "$MINE" "$HOME/Applications" && chmod 700 "$MINE" || stop "could not create $MINE."
     [ -z "${SWL_REPORTS:-}" ] || say "$SWL_REPORTS" > "$MINE/reports"
-    if pgrep -f "$SETUP/Contents/MacOS/" >/dev/null; then open "$SETUP"; versions; say 'SOLIDWORKS Setup is already open. Quit it and run this again to get the newest version.'; return 0; fi
+    local running=''
+    if pgrep -f "$OLD_SETUP/Contents/MacOS/" >/dev/null; then running="$OLD_SETUP"; fi
+    if pgrep -f "$SETUP/Contents/MacOS/" >/dev/null; then running="$SETUP"; fi
+    if [ -n "$running" ]; then open "$running"; versions; say 'SWLauncher is already open. Quit it and run this again to get the newest version.'; return 0; fi
     local work
     work="$(mktemp -d "$HOME/Applications/.swlauncher.XXXXXX")" || stop 'could not make a temporary folder.'
     fetch_app "$work"
@@ -1998,14 +2067,15 @@ get_app() {
     [ "$new" = "$VERSION" ] || [ -f "$CHANNEL" ] || say "Version $VERSION is not ready to download yet, so this is $new. Run this again later."
     rm -rf "$SETUP"
     mv "$work/SOLIDWORKS Setup.app" "$SETUP" || stop "could not create $SETUP."
+    remove_old_setup
     rm -rf "$work"
     case "$old" in
-        "$new") say "SOLIDWORKS Setup is up to date ($new)." ;;
-        'not installed') say "Installed SOLIDWORKS Setup $new." ;;
-        *) say "Updated SOLIDWORKS Setup: $old -> $new." ;;
+        "$new") say "SWLauncher is up to date ($new)." ;;
+        'not installed') say "Installed SWLauncher $new." ;;
+        *) say "Updated SWLauncher: $old -> $new." ;;
     esac
     [ ! -d "$APP" ] || [ ! -f "$ROOT/.swlauncher" ] || [ -f "$FIXED" ] || say 'There are new fixes for Wine too: quit SOLIDWORKS and click Update in the window.'
-    say 'Opening SOLIDWORKS Setup. From now on you find it in the Applications folder in your home folder.'
+    say 'Opening SWLauncher. From now on you find it in the Applications folder in your home folder.'
     [ "${SWL_NO_OPEN:-0}" = 1 ] || open "$SETUP"
 }
 

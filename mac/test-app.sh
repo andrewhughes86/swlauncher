@@ -70,9 +70,9 @@ sed -i '' '1i\
 ' "$kit"/scripts/{01-storage,build-shell32,build-mac-gdi,build-button-capture}.sh
 run update
 grep -q '^page finished-9' pages-update/out.txt || fail 'the update did not end as finished'
-[ -f "$kit/.swlauncher-fixes-8" ] || fail 'the update did not run'
+[ -f "$kit/.swlauncher-fixes-9" ] || fail 'the update did not run'
 version="$(sed -n 's/^VERSION=//p' ../mac/install.sh)"
-[ "$(cat "$kit/.swlauncher-fixes-8")" = "$version" ] || fail 'the update did not write down its version'
+[ "$(cat "$kit/.swlauncher-fixes-9")" = "$version" ] || fail 'the update did not write down its version'
 grep -qE "^Fixes for Wine +none +$version\$" "$mine/install.log" || fail 'the versions are not listed'
 grep -q 'SOLIDWORKS is already installed' "$mine/install.log" && fail 'the app refused to update'
 # Force Quit: a launcher that hangs, then nothing at all.
@@ -84,7 +84,7 @@ bash ../mac/install.sh force-quit | tee "$HOME/quit.txt"
 grep -q '^SOLIDWORKS is closed (1 ' "$HOME/quit.txt" || fail 'force quit did not say that it worked'
 if kill -0 "$hanging" 2>/dev/null; then fail 'force quit left the launcher running'; fi
 bash ../mac/install.sh force-quit | grep 'Nothing of SOLIDWORKS was running' || fail 'force quit found something that is not there'
-rm -r "$HOME/Applications/SolidWorks.app" "$kit/scripts" "$kit/.swlauncher-fixes-8"
+rm -r "$HOME/Applications/SolidWorks.app" "$kit/scripts" "$kit/.swlauncher-fixes-9"
 mv "$HOME/real-scripts" "$kit/scripts"
 
 # The kit's real installer, up to its first question.
@@ -98,7 +98,15 @@ grep -q '^@@sw.url.https://' "$HOME/engine.txt" || { tail -20 "$HOME/engine.txt"
 newest="$(bash ../mac/install.sh latest)"
 echo "newest release: $newest"
 echo "$newest" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || fail 'the newest version was not found'
-setup="$HOME/Applications/SOLIDWORKS Setup.app"
+old_setup="$HOME/Applications/SOLIDWORKS Setup.app" setup="$HOME/Applications/SWLauncher.app"
+# An update by version 0.6.2 or older puts the app in place under its old name: it takes the new one by itself.
+rm -rf "$setup" "$old_setup"; cp -R 'SOLIDWORKS Setup.app' "$old_setup"
+open "$old_setup" --args --updated
+for _ in $(seq 1 30); do if pgrep -f "$setup/Contents/MacOS/setup" > /dev/null; then break; fi; sleep 1; done
+pgrep -fl "$setup/Contents/MacOS/setup.*--updated" || fail 'the app did not open again under its new name'
+[ ! -e "$old_setup" ] || fail 'the old name is still there'
+pkill -f "$setup/Contents/MacOS/setup"; sleep 2
+cp -R 'SOLIDWORKS Setup.app' "$old_setup"
 rm -rf "$setup"; cp -R 'SOLIDWORKS Setup.app' "$setup"; touch "$setup/old"
 SWL_REPLACE=1 "$setup/Contents/MacOS/setup" > /dev/null 2>&1 & old=$!
 for _ in $(seq 1 60); do
@@ -109,6 +117,7 @@ tail -n 3 "$mine/install.log"
 if kill -0 "$old" 2>/dev/null; then fail 'the old app did not quit'; fi
 pgrep -fl "$setup/Contents/MacOS/setup" || fail 'the new app did not open'
 [ ! -e "$setup/old" ] || fail 'the app was not replaced'
+[ ! -e "$old_setup" ] || fail 'the app is still there under its old name'
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$setup/Contents/Info.plist")" = "$newest" ] || fail 'not the newest version'
 [ -z "$(ls -d "$HOME"/Applications/.swlauncher.* 2>/dev/null)" ] || fail 'a temporary folder was left behind'
 pkill -f "$setup/Contents/MacOS/setup"

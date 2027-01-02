@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=SOLIDWORKS Setup
+Name=SWLauncher
 Comment=Install or repair SOLIDWORKS for Makers
 Exec=swlauncher assistant
 Icon=swlauncher

@@ -214,5 +214,5 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/mac/install.sh" -o /tmp/swl.sh
           SWL_MIN_FREE=1 bash /tmp/swl.sh
           sleep 8
-          pgrep -fl 'SOLIDWORKS Setup.app/Contents/MacOS/setup'
+          pgrep -fl 'SWLauncher.app/Contents/MacOS/setup'
           SWL_MIN_FREE=1 bash /tmp/swl.sh | grep 'already open'

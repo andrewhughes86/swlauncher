@@ -32,7 +32,7 @@ Download the `.deb`, then in the folder it is in:
 sudo apt install ./swlauncher_amd64.deb
 ```
 
-Open **SOLIDWORKS Setup** from the app menu and click **Start setup**. You sign in and download the 27 GB
+Open **SWLauncher** from the app menu and click **Start setup**. You sign in and download the 27 GB
 installer inside that window. Every step checks whether it is already done, so you can stop and continue at any time.
 
 Afterwards, click **SOLIDWORKS** on the desktop or in the app menu.
@@ -48,7 +48,7 @@ Install Firefox, open **Terminal**, and paste:
 curl -fsSL https://raw.githubusercontent.com/andrewhughes86/swlauncher/main/mac/install.sh -o /tmp/swl.sh && bash /tmp/swl.sh
 ```
 
-It downloads **SOLIDWORKS Setup** and opens it. Click **Start** and follow the steps:
+It downloads **SWLauncher** and opens it. Click **Start** and follow the steps:
 
 1. Sign in with the Firefox window it opens, and download the 3DEXPERIENCE Launcher.
 2. Wait while it prepares Wine (20 to 40 minutes). macOS may ask for your password, to install build tools.
@@ -57,12 +57,12 @@ It downloads **SOLIDWORKS Setup** and opens it. Click **Start** and follow the s
 Afterwards, open **SolidWorks** from the Applications folder in your home folder. For the Dock, drag it from
 there: the icon that appears in the Dock while SOLIDWORKS runs cannot start it later.
 
-**Trackpad:** SOLIDWORKS Setup has a speed setting for zooming with two fingers. It works while SOLIDWORKS is open.
+**Trackpad:** SWLauncher has a speed setting for zooming with two fingers. It works while SOLIDWORKS is open.
 
-**Versions:** the line above lists the installed and the new version before it changes anything. SOLIDWORKS Setup
+**Versions:** the line above lists the installed and the new version before it changes anything. SWLauncher
 shows its version at the bottom left; on Linux it is in the title bar.
 
-**To update:** quit SOLIDWORKS and click **Check for updates** in SOLIDWORKS Setup. It downloads the new version, closes,
+**To update:** quit SOLIDWORKS and click **Check for updates** in SWLauncher. It downloads the new version, closes,
 opens again and adds the new fixes. Versions before 0.6.1 do not have that button: paste the same line again instead.
 SOLIDWORKS is not installed again, and your files and settings stay as they are.
 
@@ -80,11 +80,11 @@ in a browser instead, allow it under System Settings > Privacy & Security > **Op
   window can hide behind other windows.
 - **Mac: SOLIDWORKS hangs, or does not open again after you close it:** click **Force Quit SOLIDWORKS** in SOLIDWORKS
   Setup. Unsaved changes are lost. If it was still open, Dassault can refuse the licence for up to 20 minutes.
-- **Mac: something goes wrong inside SOLIDWORKS:** quit it, click **Record a problem** in SOLIDWORKS Setup, repeat what goes
+- **Mac: something goes wrong inside SOLIDWORKS:** quit it, click **Record a problem** in SWLauncher, repeat what goes
   wrong, then click **It went wrong**. The recording goes to a secret gist of your own GitHub account if `gh` is signed in, and
   otherwise to a folder. Anyone with the link can read a secret gist.
 - **Anything else:** open an [issue](https://github.com/andrewhughes86/swlauncher/issues). On a Mac, **Make a
-  report** in SOLIDWORKS Setup collects the logs. Reports leave out the names, emails and sign-in details they
+  report** in SWLauncher collects the logs. Reports leave out the names, emails and sign-in details they
   recognise, but issues are public, so read yours first.
 
 ## Known limits
@@ -109,7 +109,7 @@ your desktop, `~/.local/share/applications/io.github.swlauncher.*` and `~/.confi
 `sudo apt remove swlauncher`.
 
 **Mac:** close SOLIDWORKS and paste `zsh ~/SolidWorksMakerMac/scripts/uninstall.sh ~/SolidWorksMakerMac` in Terminal.
-It moves SOLIDWORKS and its disk image to the Trash. Then delete **SOLIDWORKS Setup** from the Applications folder in
+It moves SOLIDWORKS and its disk image to the Trash. Then delete **SWLauncher** from the Applications folder in
 your home folder.
 
 ## For developers
@@ -139,7 +139,7 @@ GitHub tests every push to `main` on both systems. To release, change the versio
 - [SM4L](https://github.com/nomadsgalaxy/SM4L) by Anthony Dragone found the fixes that make SOLIDWORKS run under
   Wine on Linux. The Linux version is a Rust take on it.
 - [solidworks-maker-mac](https://github.com/lazy-jubei/solidworks-maker-mac) by lazy-jubei does the installation on
-  the Mac. SOLIDWORKS Setup downloads a fixed, checked version of it (v0.5.22, LGPL-2.1-or-later) and runs it with Firefox.
+  the Mac. SWLauncher downloads a fixed, checked version of it (v0.5.22, LGPL-2.1-or-later) and runs it with Firefox.
   It adds four patches to Wine: SOLIDWORKS does not keep the processor busy while idle, File > Open works, the trackpad is calmer, and panels of add-ins scroll without stripes.
 - [Wine](https://www.winehq.org), [Proton](https://github.com/ValveSoftware/Proton) and
   [UMU](https://github.com/Open-Wine-Components/umu-launcher) run the Windows programs.

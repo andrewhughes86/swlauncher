@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 out=../dist-mac
-app="$out/SOLIDWORKS Setup.app"
+app="$out/SOLIDWORKS Setup.app" # its old name: see OLD_SETUP in install.sh
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)"
 grep -qx "VERSION=$version" install.sh || { echo 'Cargo.toml and mac/install.sh name different versions'; exit 1; }
 # A version between two releases, for one Mac: see CHANNEL in install.sh.
@@ -25,7 +25,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>setup</string>
   <key>CFBundleIdentifier</key><string>io.github.swlauncher.Setup</string>
-  <key>CFBundleName</key><string>SOLIDWORKS Setup</string>
+  <key>CFBundleName</key><string>SWLauncher</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>

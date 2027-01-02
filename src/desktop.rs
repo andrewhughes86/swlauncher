@@ -39,7 +39,7 @@ fn files(paths: &Paths) -> Result<Vec<(PathBuf, String)>> {
         (data.join(format!("applications/{LAUNCH_ID}.desktop")), launch.clone())];
     if ui {
         files.push((data.join(format!("applications/{SETUP_ID}.desktop")), format!("[Desktop Entry]\nType=Application\n\
-            Name=SOLIDWORKS Setup\nComment=Install or repair SOLIDWORKS for Makers\nExec={}\nIcon={icon}\nTerminal=false\n\
+            Name=SWLauncher\nComment=Install or repair SOLIDWORKS for Makers\nExec={}\nIcon={icon}\nTerminal=false\n\
             Categories=Graphics;Engineering;\nStartupNotify=true\n", exec("assistant"))));
     }
     if let Some(desktop) = desktop_folder() {

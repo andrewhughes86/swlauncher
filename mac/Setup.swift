@@ -1,4 +1,4 @@
-// SOLIDWORKS Setup for Mac: the window around install.sh, which runs the installer of
+// SWLauncher for Mac: the window around install.sh, which runs the installer of
 // https://github.com/lazy-jubei/solidworks-maker-mac. Lines that start with "@@sw<TAB>" are that
 // installer's prompts and progress; every other line is log. Answers go back as single lines.
 // Starting the script in its own process group follows that project's InstallerApp.swift (LGPL-2.1-or-later).
@@ -114,14 +114,14 @@ final class Model: ObservableObject {
     /// The version whose fixes are built into Wine; the same rules as fixes_version in install.sh.
     var fixesVersion: String {
         func file(_ name: String) -> String? { try? String(contentsOf: kit.appendingPathComponent(name), encoding: .utf8) }
-        if let text = (file(".swlauncher-fixes-8") ?? file(".swlauncher-fixes-7") ?? file(".swlauncher-fixes-6") ?? file(".swlauncher-fixes-5") ?? file(".swlauncher-fixes-4") ?? file(".swlauncher-fixes-3") ?? file(".swlauncher-fixes-2"))?.trimmingCharacters(in: .whitespacesAndNewlines) { return text.isEmpty ? "0.5.0" : text }
+        if let text = (file(".swlauncher-fixes-9") ?? file(".swlauncher-fixes-8") ?? file(".swlauncher-fixes-7") ?? file(".swlauncher-fixes-6") ?? file(".swlauncher-fixes-5") ?? file(".swlauncher-fixes-4") ?? file(".swlauncher-fixes-3") ?? file(".swlauncher-fixes-2"))?.trimmingCharacters(in: .whitespacesAndNewlines) { return text.isEmpty ? "0.5.0" : text }
         return file(".swlauncher-scroll") != nil ? "0.4.0" : "none"
     }
 
     /// install.sh leaves these files: the first when it made the folder, the second when its fixes are built in.
     var updateReady: Bool {
         installed && FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher").path)
-            && !FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher-fixes-8").path)
+            && !FileManager.default.fileExists(atPath: kit.appendingPathComponent(".swlauncher-fixes-9").path)
     }
 
     private let script = Bundle.main.path(forResource: "install", ofType: "sh") ?? ""
@@ -411,13 +411,13 @@ final class Model: ObservableObject {
         (renewing, notice) = (false, "")
         if newest.isEmpty { notice = "GitHub could not be reached. Check your internet connection, then try again."; return }
         guard newest.compare(version, options: .numeric) == .orderedDescending else {
-            notice = updateReady ? "SOLIDWORKS Setup \(version) is the newest version. Click Update above to add its fixes to SOLIDWORKS."
+            notice = updateReady ? "SWLauncher \(version) is the newest version. Click Update above to add its fixes to SOLIDWORKS."
                 : "You have the newest version, \(version)."
             return
         }
         let alert = NSAlert()
         alert.messageText = "Version \(newest) is available"
-        alert.informativeText = "You have \(version). SOLIDWORKS Setup downloads the new version, closes, and opens again. If there are new fixes for SOLIDWORKS too, it then adds them, which takes a few minutes. Save your work and quit SOLIDWORKS first."
+        alert.informativeText = "You have \(version). SWLauncher downloads the new version, closes, and opens again. If there are new fixes for SOLIDWORKS too, it then adds them, which takes a few minutes. Save your work and quit SOLIDWORKS first."
         alert.addButton(withTitle: "Update")
         alert.addButton(withTitle: "Not now")
         if alert.runModal() == .alertFirstButtonReturn { replaceApp() }
@@ -540,7 +540,7 @@ struct ContentView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("SOLIDWORKS Setup \(version)")
+                Text("SWLauncher \(version)")
                 if model.installed { Text("Fixes for Wine: \(model.fixesVersion)") }
             }
             .font(.caption).foregroundStyle(.secondary).padding(16).textSelection(.enabled)
@@ -600,7 +600,7 @@ struct ContentView: View {
         heading(model.installed ? "SOLIDWORKS is installed" : "Install SOLIDWORKS for Makers")
         if model.installed {
             if model.updateReady && !model.running {
-                card("There is an update for Wine: \(model.fixesVersion) \u{2192} \(version)", "The buttons for sketch relations, such as Horizontal and Parallel, should work now. The update also has the earlier fixes, if you do not have them yet. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
+                card("There is an update for Wine: \(model.fixesVersion) \u{2192} \(version)", "Keyboard shortcuts should work right after SOLIDWORKS opens: a hidden page took the keyboard. The buttons for sketch relations, such as Horizontal and Parallel, work too. The update also has the earlier fixes, if you do not have them yet. Save your work and quit SOLIDWORKS first. It takes a few minutes, and your files and settings stay as they are.", "arrow.down.circle.fill", .green)
                 Button("Update") { model.start() }
             }
             tiles
@@ -879,10 +879,36 @@ final class Delegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
+        if takeNewName() { return }
         NSApp.activate()
         if CommandLine.arguments.contains("--updated") { model.continueUpdate() }
         if ProcessInfo.processInfo.environment["SWL_REPLACE"] != nil { model.replaceApp() } // for the test on GitHub
         if let folder = ProcessInfo.processInfo.environment["SWL_SNAPSHOTS"] { shots = Snapshots(model, URL(fileURLWithPath: folder)) }
+    }
+
+    /// Versions up to 0.6.2 put this app in place under its old name when they update. Move it and open it again.
+    private func takeNewName() -> Bool {
+        let here = Bundle.main.bundleURL.standardizedFileURL, files = FileManager.default
+        let folder = files.homeDirectoryForCurrentUser.appendingPathComponent("Applications").standardizedFileURL
+        let environment = ProcessInfo.processInfo.environment
+        guard here.lastPathComponent == "SOLIDWORKS Setup.app", here.deletingLastPathComponent().path == folder.path,
+              environment["SWL_SNAPSHOTS"] == nil, environment["SWL_REPLACE"] == nil else { return false }
+        let there = folder.appendingPathComponent("SWLauncher.app")
+        if files.fileExists(atPath: there.path) {
+            guard Bundle(url: there)?.bundleIdentifier == Bundle.main.bundleIdentifier,
+                  (try? files.trashItem(at: there, resultingItemURL: nil)) != nil else { return false }
+        }
+        guard (try? files.moveItem(at: here, to: there)) != nil else { return false }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "n=0; while kill -0 \"$1\" 2> /dev/null && [ $n -lt 50 ]; do n=$((n + 1)); sleep 0.2; done; shift; for i in 1 2 3 4 5; do /usr/bin/open \"$@\" && exit; sleep 1; done",
+                       "open", String(ProcessInfo.processInfo.processIdentifier), there.path] + (CommandLine.arguments.contains("--updated") ? ["--args", "--updated"] : [])
+        guard (try? p.run()) != nil else {
+            try? files.moveItem(at: there, to: here)
+            return false
+        }
+        NSApp.terminate(nil)
+        return true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -941,7 +967,7 @@ struct SetupApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
 
     var body: some Scene {
-        Window("SOLIDWORKS Setup", id: "setup") { ContentView(model: delegate.model) }
+        Window("SWLauncher", id: "setup") { ContentView(model: delegate.model) }
             .defaultSize(width: 1040, height: 760)
             .commands { CommandGroup(replacing: .newItem) {} }
     }
