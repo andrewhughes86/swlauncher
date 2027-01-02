@@ -39,7 +39,7 @@ VOLUME=/Volumes/SWWine
 # app from there and builds it on this Mac, until the branch has no mac/test-version any more.
 CHANNEL="$MINE/channel"
 SOURCE=https://raw.githubusercontent.com/andrewhughes86/swlauncher
-FIXED="$ROOT/.swlauncher-fixes-5" # made when the fixes below are built in; Setup.swift looks for it
+FIXED="$ROOT/.swlauncher-fixes-6" # made when the fixes below are built in; Setup.swift looks for it
 FIREFOX=
 for app in "/Applications/Firefox.app" "$HOME/Applications/Firefox.app"; do
     if [ -z "$FIREFOX" ] && [ -x "$app/Contents/MacOS/firefox" ]; then FIREFOX="$app"; fi
@@ -63,6 +63,7 @@ setup_version() { plist_version "$SETUP" || say 'not installed'; }
 # The version whose fixes are built into Wine. The first ones did not write their number down.
 fixes_version() {
     if [ -s "$FIXED" ]; then cat "$FIXED"
+    elif [ -s "$ROOT/.swlauncher-fixes-5" ]; then cat "$ROOT/.swlauncher-fixes-5"
     elif [ -s "$ROOT/.swlauncher-fixes-4" ]; then cat "$ROOT/.swlauncher-fixes-4"
     elif [ -s "$ROOT/.swlauncher-fixes-3" ]; then cat "$ROOT/.swlauncher-fixes-3"
     elif [ -s "$ROOT/.swlauncher-fixes-2" ]; then cat "$ROOT/.swlauncher-fixes-2"
@@ -978,6 +979,56 @@ elif found or data.count(b"\0" + new) != 1:
     sys.exit("%s: found the function %d times instead of once" % (sys.argv[1], len(found)))
 open(sys.argv[2], "wb").write(data)
 PYTHON
+    cat > "$ROOT/scripts/patches/swlauncher-front.patch" <<'PATCH' || stop 'could not add the fix for the window order.'
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1778,6 +1778,34 @@
+         *ancestorOfOther = otherAncestors.lastObject;;
+     }
+ 
++    /* Since macOS 14 a program can only ask to come to the front, and SOLIDWORKS takes a minute to open, so its
++       windows stayed behind all others. Bring it to the front like a click in the Dock does: once for its first
++       window, and once for the main one. After that it never pushes itself forward. */
++    - (void) swlauncherComeToFront
++    {
++        static int stage;
++        struct { uint32_t high, low; } psn = { 0, 0 };
++        int32_t (*get_psn)(pid_t, void *);
++        int32_t (*set_front)(void *, uint32_t, uint32_t);
++        void *skylight;
++        NSRect frame, screen;
++
++        if (!macdrv_solidworks_process || stage == 2) return;
++        frame = [self frame];
++        screen = [([self screen] ?: [NSScreen mainScreen]) visibleFrame];
++        if (NSWidth(frame) > NSWidth(screen) * 0.6 && NSHeight(frame) > NSHeight(screen) * 0.5) stage = 2;
++        else if (stage || NSWidth(frame) < 200 || NSHeight(frame) < 100) return;
++        else stage = 1;
++
++        if ([NSApp isActive]) return;
++        skylight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
++        set_front = skylight ? dlsym(skylight, "_SLPSSetFrontProcessWithOptions") : NULL;
++        get_psn = dlsym(RTLD_DEFAULT, "GetProcessForPID");
++        if (set_front && get_psn && !get_psn(getpid(), &psn))
++            set_front(&psn, 0, 0x100 /* all its windows */ | 0x200 /* the user wants it */);
++        [[WineApplicationController sharedController] tryToActivateIgnoringOtherApps:YES];
++    }
++
+     /* Returns whether or not the window was ordered in, which depends on if
+        its frame intersects any screen. */
+     - (void) orderBelow:(WineWindow*)prev orAbove:(WineWindow*)next activate:(BOOL)activate
+@@ -1890,6 +1918,10 @@
+             }
+ 
+             NSEnableScreenUpdates();
++
++            if (!wasVisible)
++                [self performSelector:@selector(swlauncherComeToFront) withObject:nil afterDelay:0.1
++                              inModes:@[NSRunLoopCommonModes]];
+ 
+             /* Cocoa may adjust the frame when the window is ordered onto the screen.
+                Generate a frame-changed event just in case.  The back end will ignore
+PATCH
     # The kit does not build these DLLs. The copies in the prefix have to match the ones of Wine.
     cat > "$ROOT/scripts/swlauncher-network.sh" <<'BUILD' && chmod +x "$ROOT/scripts/swlauncher-network.sh" || stop 'could not add the network fix.'
 #!/bin/zsh
@@ -1014,6 +1065,11 @@ for file in {$lib,$system}/{kernel32,kernelbase}.dll; do
     install_dll "$work/$n" "$file"
 done
 rm -r "$work"
+# The Custom Properties tab of SOLIDWORKS is a WPF page. Drawn by the graphics card, such a page does not show up inside
+# another window. This is Microsoft's own setting for drawing without it. Wine is not running now, so write to its file.
+registry="$WINEPREFIX/user.reg"
+grep -q '^"DisableHWAcceleration"=dword:00000001' "$registry" ||
+    printf '\n[Software\\\\Microsoft\\\\Avalon.Graphics]\n"DisableHWAcceleration"=dword:00000001\n' >> "$registry"
 BUILD
     # After the kit's own patches to the same files, and before it compiles. Lines of older versions go.
     awk '/swlauncher/ {next}
@@ -1023,13 +1079,14 @@ BUILD
             print "grep -q \"Report the first type before the folder\" \"$SRC/dlls/comdlg32/itemdlg.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-open.patch\""
             print "grep -q \"Only adapters in use\" \"$SRC/dlls/wbemprox/builtin.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-network.patch\""
             print "grep -q swlauncher_tree_changed \"$SRC/dlls/win32u/window.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-windows.patch\""
+            print "grep -q swlauncherComeToFront \"$SRC/dlls/winemac.drv/cocoa_window.m\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-front.patch\""
             print "grep -q get_recent_adapters \"$SRC/dlls/netprofm/list.c\" || patch -d \"$SRC\" -p1 -s -N < \"$ROOT/scripts/patches/swlauncher-netlist.patch\""
             found = 1
         }
         {print}
         END {if (!found) exit 1
             print "\"$ROOT/scripts/swlauncher-network.sh\" \"$OBJ\""
-            print "print " version " > \"$ROOT/.swlauncher-fixes-5\""}' version="$VERSION" \
+            print "print " version " > \"$ROOT/.swlauncher-fixes-6\""}' version="$VERSION" \
         "$build" > "$build.new" && cat "$build.new" > "$build" && rm "$build.new" || stop 'could not add the fixes.'
 }
 
@@ -1069,8 +1126,8 @@ update() {
         stop 'the update did not work. SOLIDWORKS should still open as before. Please make a report.'
     fi
     [ -f "$FIXED" ] || stop 'the update did not finish. Please make a report.'
-    say "Updated the fixes for Wine: $before -> $(fixes_version). Parts turn more smoothly, and SOLIDWORKS should no longer freeze."
-    emit finished "Updated to version $(fixes_version). Parts turn more smoothly, and SOLIDWORKS should no longer freeze."
+    say "Updated the fixes for Wine: $before -> $(fixes_version). SOLIDWORKS opens in front, and the Custom Properties tab should work."
+    emit finished "Updated to version $(fixes_version). SOLIDWORKS opens in front, and the Custom Properties tab should work."
 }
 
 # Record a problem inside SOLIDWORKS while it happens: problem/record.py, next to this script in the app.
