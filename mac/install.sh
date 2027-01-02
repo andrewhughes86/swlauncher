@@ -1087,6 +1087,7 @@ record() {
     for candidate in /opt/homebrew/bin/gh /usr/local/bin/gh "$HOME/.local/bin/gh" "$(command -v gh)"; do
         if [ -z "$gh" ] && [ -x "$candidate" ] && "$candidate" auth status > /dev/null 2>&1; then gh="$candidate"; fi
     done
+    rm -f "$MINE/recording"
     work="$(mktemp -d /private/tmp/swl-problem.XXXXXX)" || stop 'could not make a temporary folder.'
     PATH="/usr/bin:/bin:/usr/sbin:/sbin" /bin/zsh -c '
         set -e

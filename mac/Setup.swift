@@ -101,6 +101,7 @@ final class Model: ObservableObject {
     @Published var forcing = false
     @Published var renewing = false // looking for a new version of this app, or downloading it
     @Published var recording = false
+    @Published var collecting = false // the recording has ended and is being sent
     @Published var notice = "" // the result of the last Force Quit or look for updates
     @Published var trackpad = (try? String(contentsOf: trackpadFile, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 25 {
         didSet {
@@ -456,7 +457,7 @@ final class Model: ObservableObject {
         if updateReady { start() } else { notice = "Updated to version \(version)." }
     }
 
-    /// install.sh asks and explains in small windows of its own; its last line is the result.
+    /// problem/record.py opens SOLIDWORKS and records until finishRecording; its last line is the result.
     func recordProblem() {
         guard !recording else { return }
         let p = Process(), out = Pipe()
@@ -465,7 +466,7 @@ final class Model: ObservableObject {
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = out
         p.standardError = out
-        (recording, notice) = (true, "Recording. Follow the small window that opens.")
+        (recording, collecting, notice) = (true, false, "")
         do { try p.run() } catch { (recording, notice) = (false, "It did not work: \(error.localizedDescription)"); return }
         DispatchQueue.global().async { [weak self] in
             let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
@@ -475,6 +476,11 @@ final class Model: ObservableObject {
                 self?.notice = last
             }
         }
+    }
+
+    func finishRecording(_ word: String) {
+        try? Data("\(word)\n".utf8).write(to: support.appendingPathComponent("recording"), options: .atomic)
+        collecting = true
     }
 
     func makeReport() {
@@ -690,13 +696,29 @@ struct ContentView: View {
                     .buttonStyle(Tile(color: .red))
                 VStack(alignment: .leading, spacing: 8) { finderButton; reportButton; recordButton; updatesButton }
             }
-            .disabled(model.forcing || model.running || model.renewing)
+            .disabled(model.forcing || model.running || model.renewing || model.recording)
+            if model.recording { recordingCard }
             if !model.notice.isEmpty { text(model.notice).foregroundStyle(.secondary) }
         }
     }
 
     private var finderButton: some View { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([solidworks]) } }
     private var stopButton: some View { Button("Stop") { model.stop() } }
+    private var recordingCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(model.collecting ? "Collecting and sending. This takes about a minute…" : "Recording. SOLIDWORKS opens by itself.").font(.headline)
+            if !model.collecting {
+                text("1. Open a part, as usual.\n2. Click the tab of your add-in and use it once.\n3. Click Custom Properties, then two of its buttons.\n4. Go back to your add-in's tab and click in it.\n\nWhen it has gone wrong, leave SOLIDWORKS open, come back to this window and click It went wrong.")
+                HStack {
+                    Button("It went wrong") { model.finishRecording("wrong") }.buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
+                    Button("Cancel") { model.finishRecording("cancel") }.controlSize(.large)
+                }
+            }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.orange, lineWidth: 2))
+    }
+
     private var recordButton: some View { Button("Record a problem") { model.recordProblem() }.disabled(model.recording) }
     private var updatesButton: some View { Button("Check for updates") { model.checkForUpdates() } }
     private var reportButton: some View { Button("Make a report…") { model.makeReport() } }

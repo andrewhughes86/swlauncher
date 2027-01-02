@@ -133,15 +133,7 @@ def exceptions():
 
 
 
-def dialog(text, *buttons):
-    """A window of macOS; returns the button, or "" when it was closed."""
-    script = ('on run a\ntell current application to activate\n'
-              'set b to rest of a\nreturn button returned of (display dialog (item 1 of a) with title "Record a problem" buttons b default button (count of b))\nend run')
-    return subprocess.Popen(["osascript", "-e", script, text, *buttons], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-
-
-def answer(window):
-    return window.communicate()[0].decode("utf-8", "replace").strip()
+SIGNAL = os.path.join(HOME, "Library/Application Support/swlauncher-mac/recording")  # the app writes "wrong" or "cancel"
 
 
 def log_after(seconds):
@@ -159,11 +151,10 @@ def log_after(seconds):
 
 began = time.time()
 subprocess.run(["open", "--env", "WINEDEBUG=-all,+timestamp,+pid,+loaddll,+seh,err+all,fixme+all", APP], check=True)
-steps = dialog("SOLIDWORKS is opening and everything around your clicks is written down. It can be slower than usual.\n\n"
-               "1. Open a part, as usual.\n2. Click the tab of your add-in and use it once.\n3. Click the Custom Properties tab, then two of its buttons.\n"
-               "4. Go back to your add-in's tab and click in it.\n\nWhen it has gone wrong, leave SOLIDWORKS as it is and click the button here.", "Cancel", "It went wrong")
 watch_path, watcher, pid, seen = os.path.join(WORK, "watch.txt"), None, None, None
-while steps.poll() is None:
+clicked = ""
+while not clicked:
+    clicked = read(SIGNAL).strip()
     now = cad()
     if now and pid is None:
         pid, seen = now, time.time()
@@ -173,10 +164,9 @@ while steps.poll() is None:
     if pid and not now:
         break
     time.sleep(0.5)
-if steps.poll() is None:
-    steps.terminate()
+if not clicked:
     ended = "SOLIDWORKS closed by itself"
-elif answer(steps) != "It went wrong":
+elif clicked != "wrong":
     if watcher:
         watcher.kill()
     sys.exit(print("Nothing was recorded."))
@@ -204,11 +194,8 @@ keep("log-after-first-click.txt", log_after(float(first.group(1)) if first else 
 left_behind("after", began)
 keep("processes.txt", "\n".join(line[:300] for line in output("ps", "-axo", "pid=,ppid=,stat=,%cpu=,etime=,args=").splitlines()
                                 if re.search(r"[A-Za-z]:\\|wineserver", line)))
-words = subprocess.run(["osascript", "-e", 'tell current application to activate', "-e",
-                        'text returned of (display dialog "What did you click, and what went wrong? (You can leave this empty.)" with title "Record a problem" default answer "" buttons {"Send"} default button 1)'],
-                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace").strip()
-keep("0-summary.txt", "swlauncher problem recording\n\nended     %s, after %d seconds\nthe user  %s\nmarkers   %s\nmacOS     %s\n" % (
-    ended, time.time() - began, words or "-",
+keep("0-summary.txt", "swlauncher problem recording\n\nended     %s, after %d seconds\nmarkers   %s\nmacOS     %s\n" % (
+    ended, time.time() - began,
     ", ".join(sorted(os.path.basename(p) + " " + read(p).strip() for p in glob.glob(KIT + "/.swlauncher-fixes*"))), output("sw_vers", "-productVersion").strip()))
 files = sorted(glob.glob(OUT + "/*.txt"))
 if GH:
