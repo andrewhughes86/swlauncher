@@ -1,4 +1,4 @@
-import bisect, collections, glob, os, re, shutil, subprocess, sys, time
+import bisect, collections, ctypes, glob, os, re, shutil, subprocess, sys, threading, time
 
 # record.py GH KIT APP WORK: run by "install.sh record". Opens SOLIDWORKS with Wine's error log on, writes down what happens
 # around each click (watch.exe) until the user says that it went wrong, and sends it to a secret gist of their own account.
@@ -149,7 +149,41 @@ def log_after(seconds):
     return "\n".join(lines)
 
 
+SHORTCUTS, DONE = [], threading.Event()
+LETTERS = dict(zip((0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6), "ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+
+
+def watch_keyboard():
+    """Shortcuts as the Mac sees them, on the clock that Wine uses. Keys are only looked at while Command, Control or Option is down."""
+    try:
+        quartz = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        flags_of, key_of = quartz.CGEventSourceFlagsState, quartz.CGEventSourceKeyState
+        flags_of.argtypes, flags_of.restype = [ctypes.c_int32], ctypes.c_uint64
+        key_of.argtypes, key_of.restype = [ctypes.c_int32, ctypes.c_uint16], ctypes.c_bool
+    except (OSError, AttributeError) as e:
+        SHORTCUTS.append("the keyboard could not be watched: %s" % e)
+        return
+    names, before, down = ((1 << 20, "Command"), (1 << 18, "Control"), (1 << 19, "Option"), (1 << 17, "Shift")), 0, set()
+
+    def note(text):
+        SHORTCUTS.append("%.3f %s" % (time.clock_gettime(time.CLOCK_MONOTONIC_RAW), text))
+
+    while not DONE.wait(0.004):
+        flags = flags_of(0)  # of all programs in this session
+        held = "+".join(name for bit, name in names if flags & bit)
+        if flags & (7 << 18) or before & (7 << 18):
+            if (flags ^ before) & (15 << 17):
+                note("held: " + (held or "nothing"))
+        before = flags
+        for code in range(54) if flags & (7 << 18) else list(down):
+            now = key_of(0, code)
+            if now != (code in down):
+                (down.add if now else down.discard)(code)
+                note("%s+%s %s" % (held, LETTERS.get(code, "key %d" % code), "down" if now else "up"))
+
+
 began = time.time()
+threading.Thread(target=watch_keyboard, daemon=True).start()
 subprocess.run(["open", "--env", "WINEDEBUG=-all,+timestamp,+pid,+loaddll,+seh,err+all,fixme+all", APP], check=True)
 watch_path, watcher, pid, seen = os.path.join(WORK, "watch.txt"), None, None, None
 clicked = ""
@@ -172,6 +206,7 @@ elif clicked != "wrong":
     sys.exit(print("Nothing was recorded."))
 else:
     ended = "the user said that it went wrong"
+DONE.set()
 print("Collecting", flush=True)
 if watcher:
     try:
@@ -185,6 +220,7 @@ if now:
     keep("sample.txt", read(path, 4000000))
 watched = read(watch_path, 6000000)
 keep("clicks.txt", watched)
+keep("mac-shortcuts.txt", "\n".join(SHORTCUTS[-5000:]) or "none")
 first = re.search(r"^(\d+\.\d+) MOUSE DOWN", watched, re.M) or re.search(r"^(\d+\.\d+) watching", watched, re.M)
 shutil.copy(LOG, os.path.join(OUT, "whole-log-stays-on-this-mac.log"))
 errors, notes = exceptions()

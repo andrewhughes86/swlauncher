@@ -166,6 +166,53 @@ static void click( const char *what )
     fflush( stdout );
 }
 
+/* Shortcuts as they arrive in Wine. Keys are only looked at while Ctrl or Alt is down, and F1 to F12: never what is typed. */
+static DWORD WINAPI watch_keys( void *arg )
+{
+    static const struct { int vkey; const char *name; } held[] = { { VK_CONTROL, "Ctrl" }, { VK_MENU, "Alt" }, { VK_SHIFT, "Shift" }, { VK_LWIN, "Win" } };
+    BOOL down[256] = { 0 };
+    int i;
+
+    while (!stopping)
+    {
+        BOOL shortcut;
+        for (i = 0; i < 4; i++)
+        {
+            BOOL now = GetAsyncKeyState( held[i].vkey ) < 0;
+            if (now == down[held[i].vkey]) continue;
+            down[held[i].vkey] = now;
+            if (held[i].vkey == VK_SHIFT && !down[VK_CONTROL] && !down[VK_MENU]) continue;
+            _lock_file( stdout );
+            stamp(); printf( "KEY %s %s\n", held[i].name, now ? "down" : "up" );
+            _unlock_file( stdout );
+        }
+        shortcut = down[VK_CONTROL] || down[VK_MENU];
+        for (i = 8; i < 0xe0; i++)
+        {
+            BOOL now;
+            if ((i >= VK_SHIFT && i <= VK_MENU) || i == VK_LWIN || i == VK_RWIN || (i >= VK_LSHIFT && i <= VK_RMENU)) continue;
+            if (!shortcut && !down[i] && !(i >= VK_F1 && i <= VK_F12)) continue;
+            now = GetAsyncKeyState( i ) < 0;
+            if (now == down[i]) continue;
+            down[i] = now;
+            _lock_file( stdout );
+            stamp(); printf( "KEY %s%s%s%02x %c %s\n", down[VK_CONTROL] ? "Ctrl+" : "", down[VK_MENU] ? "Alt+" : "", down[VK_SHIFT] ? "Shift+" : "",
+                             i, (i >= '0' && i <= 'Z') ? i : '-', now ? "down" : "up" );
+            if (now)
+            {
+                GUITHREADINFO info = { sizeof(info) };
+                GetGUIThreadInfo( 0, &info );
+                printf( "    flags %lx foreground ", info.flags ); describe( GetForegroundWindow() );
+                printf( "\n    focus " ); describe( info.hwndFocus ); printf( "\n" );
+            }
+            _unlock_file( stdout );
+            fflush( stdout );
+        }
+        Sleep( 4 );
+    }
+    return 0;
+}
+
 static DWORD WINAPI wait_for_line( void *arg ) { getchar(); InterlockedExchange( &stopping, 1 ); return 0; }
 
 int main( int argc, char **argv )
@@ -180,6 +227,7 @@ int main( int argc, char **argv )
     while (!target) { EnumWindows( find, 0 ); if (!target) Sleep( 500 ); }
     stamp(); printf( "watching process %lx\n", target ); fflush( stdout );
     CloseHandle( CreateThread( NULL, 0, wait_for_line, NULL, 0, NULL ) );
+    CloseHandle( CreateThread( NULL, 0, watch_keys, NULL, 0, NULL ) );
     while (!stopping)
     {
         GUITHREADINFO info = { sizeof(info) };
