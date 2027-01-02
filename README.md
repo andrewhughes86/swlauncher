@@ -80,6 +80,9 @@ in a browser instead, allow it under System Settings > Privacy & Security > **Op
   window can hide behind other windows.
 - **Mac: SOLIDWORKS hangs, or does not open again after you close it:** click **Force Quit SOLIDWORKS** in SOLIDWORKS
   Setup. Unsaved changes are lost. If it was still open, Dassault can refuse the licence for up to 20 minutes.
+- **Mac: something goes wrong inside SOLIDWORKS:** quit it, click **Record a problem** in SOLIDWORKS Setup, repeat what goes
+  wrong, then click **It went wrong**. The recording goes to a secret gist of your own GitHub account if `gh` is signed in, and
+  otherwise to a folder. Anyone with the link can read a secret gist.
 - **Anything else:** open an [issue](https://github.com/andrewhughes86/swlauncher/issues). On a Mac, **Make a
   report** in SOLIDWORKS Setup collects the logs. Reports leave out the names, emails and sign-in details they
   recognise, but issues are public, so read yours first.

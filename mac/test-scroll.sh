@@ -1,13 +1,13 @@
 #!/bin/zsh
 # Runs on a GitHub Mac after the kit's setup.sh: scroll-test.c and open-test.c in the patched Wine, then in a Wine
 # without our patch, then after "install.sh update" has added it, as on a Mac with an older version.
-# SWL_TESTS="scroll open network windows freeze" picks tests. SWL_QUICK=1 starts from a Wine without our patches (the "mac-quick"
+# SWL_TESTS="scroll open network windows freeze nurbs" picks tests. SWL_QUICK=1 starts from a Wine without our patches (the "mac-quick"
 # job keeps one), so it leaves out the new install.
 set -eu
 [[ "${GITHUB_ACTIONS:-}" == true ]] || { print 'This changes the installed Wine. It is only for GitHub runners.'; exit 1; }
 here="${0:A:h}"
 fail() { print "FAIL: $*"; exit 1; }
-tests=(${=SWL_TESTS:-scroll open network windows freeze})
+tests=(${=SWL_TESTS:-scroll open network windows freeze nurbs})
 wants() { (( $tests[(Ie)$1] )); }
 source ~/SolidWorksMakerMac/scripts/env.sh
 work="$(mktemp -d /private/tmp/scroll.XXXXXX)"
@@ -75,7 +75,17 @@ freeze() { # freeze NAME WANTED: eight threads that flush the write buffers at t
     print "$1, freeze: ${line:-no answer}"
     [[ "$line" == ${~2} ]] || { tail -20 "$work/err"; fail "freezing: expected $2"; }
 }
+nurbs() { # nurbs NAME [SECONDS SEED]: draws NURBS curves and surfaces through glu32.dll; sets drawn to its last line
+    local name="$1"; shift
+    wine "$work/nurbs-test.exe" glu32.dll "$@" < /dev/null > "$work/out" 2> "$work/err" & local app=$!
+    for _ in {1..120}; do kill -0 $app 2>/dev/null || break; sleep 1; done
+    kill -9 $app 2>/dev/null || true
+    wineserver -k || true; wineserver -w
+    print "$name, nurbs:"; tr -d '\r' < "$work/out" | sed 's/^/    /'
+    drawn="$(tr -d '\r' < "$work/out" | tail -n 1)"
+}
 mkdir "$work/windows" "$work/hooks"
+"$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -w -o "$work/nurbs-test.exe" "$here/nurbs-test.c" -lopengl32 -lgdi32 -luser32
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/flush-test.exe" "$here/flush-test.c"
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/hooks/sldworks.exe" "$here/hook-test.c" -luser32
 "$(sw_mingw_bin)/x86_64-w64-mingw32-clang" -O1 -Wall -o "$work/windows/sldworks.exe" "$here/window-test.c" -lole32 -luser32
@@ -93,12 +103,16 @@ with_fixes() { # with_fixes NAME
     if wants network; then network "$1"; (( adapters > 0 && empty == 0 )) || fail 'an adapter with empty values, or none at all'; fi
     if wants windows; then windows "$1"; fi
     if wants freeze; then freeze "$1" 'threads=8 of 8 calls=* swlflush=1'; freeze "$1" 'threads=8 of 8 calls=* swlflush=1'; fi
+    if wants nurbs; then
+        nurbs "$1"; [[ "$drawn" == 'ALL PASSED' ]] || { tail -20 "$work/err"; fail 'NURBS curves and surfaces are not drawn'; }
+        nurbs "$1, random shapes" 10 7; [[ "$drawn" == 'ALL PASSED' ]] || { tail -20 "$work/err"; fail 'random NURBS shapes'; }
+    fi
 }
 
 if [[ "${SWL_QUICK:-0}" != 1 ]]; then
     [[ -f "$ROOT/.swlauncher-fixes-7" ]] || fail 'no marker after setup'
     with_fixes 'new install'
-    for part in front scroll trackpad open network windows netlist; do
+    for part in front scroll trackpad open network windows netlist glu32; do
         patch -R -d "$SW_BUILD_DIR/src-wine-$WINE_VERSION" -p1 -s < "$ROOT/scripts/patches/swlauncher-$part.patch"
     done
     sed -i '' '/swlauncher/d' "$ROOT/scripts/build-mac-gdi.sh"
@@ -107,8 +121,8 @@ if [[ "${SWL_QUICK:-0}" != 1 ]]; then
         mv "$place/wbemprox.dll.stock" "$place/wbemprox.dll"
     done
     for place in "$WINE_APP/Contents/Resources/wine/lib/wine/x86_64-windows" "$WINEPREFIX/drive_c/windows/system32"; do
-        for name in netprofm kernel32 kernelbase; do mv "$place/$name.dll.stock" "$place/$name.dll"; done
-        rm "$place/swlflush.dll"
+        for name in netprofm kernel32 kernelbase glu32; do mv "$place/$name.dll.stock" "$place/$name.dll"; done
+        rm "$place/swlflush.dll" "$place/swlnurbs.dll"
     done
     "$ROOT/scripts/build-mac-gdi.sh"
 fi
@@ -119,6 +133,8 @@ if wants windows; then windows 'without the fix'; slow_walk=$walk slow_lookup=$l
 
 # Without the fix it may or may not get stuck here, so only look which function it used.
 if wants freeze; then freeze 'without the fix' '(|threads=* swlflush=0)'; fi
+
+if wants nurbs; then nurbs 'without the fix'; [[ "$drawn" != 'ALL PASSED' ]] || fail 'the test no longer sees the missing NURBS functions'; fi
 
 started=$SECONDS
 SWL_MIN_FREE=1 /bin/bash "$here/install.sh" update

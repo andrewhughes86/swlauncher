@@ -708,7 +708,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(model.collecting ? "Collecting and sending. This takes about a minute…" : "Recording. SOLIDWORKS opens by itself.").font(.headline)
             if !model.collecting {
-                text("1. Open a part, as usual.\n2. Click the tab of your add-in and use it once.\n3. Click Custom Properties, then two of its buttons.\n4. Go back to your add-in's tab and click in it.\n\nWhen it has gone wrong, leave SOLIDWORKS open, come back to this window and click It went wrong.")
+                text("Do what goes wrong, in as few steps as you can. Then leave SOLIDWORKS open, come back to this window and click It went wrong.\n\nThat puts the recording on a secret page (a gist) of your own GitHub account, if the GitHub command line tool gh is signed in on this Mac. Anyone who has the link can read it. Without gh, the files only go to a folder. The recording holds clicks, window titles, which can include file names, and error logs. Names, emails and sign-in details are left out where they are recognised.")
                 HStack {
                     Button("It went wrong") { model.finishRecording("wrong") }.buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
                     Button("Cancel") { model.finishRecording("cancel") }.controlSize(.large)

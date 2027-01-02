@@ -20,7 +20,7 @@
 # Written for the bash 3.2 that macOS ships.
 set -u
 
-VERSION=0.6.1
+VERSION=0.6.2
 KIT=v0.5.22
 KIT_SHA=8b8923e36c8909c232f9384e4d9b5046b8745ccf7ee1231cee029a08c1197876
 GLU_URL=https://archive.mesa3d.org/glu/glu-9.0.3.tar.xz

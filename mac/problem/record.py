@@ -201,6 +201,6 @@ files = sorted(glob.glob(OUT + "/*.txt"))
 if GH:
     result = subprocess.run([GH, "gist", "create", "-d", "swlauncher problem", *files], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode == 0:
-        sys.exit(print("The recording is on a secret page of your GitHub account. Tell Claude: done."))
+        sys.exit(print("The recording is on a secret page of your GitHub account, at gist.github.com."))
 subprocess.run(["open", OUT])
-print("The recording could not be sent to GitHub. The files are in the folder that just opened.")
+print("The recording was not sent to GitHub. The files are in the folder that just opened.")
