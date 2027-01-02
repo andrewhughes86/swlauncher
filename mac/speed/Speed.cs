@@ -494,6 +494,15 @@ class Speed
             Inspect(args[2], other);
             return 0;
         }
+        if (args.Length > 1 && args[1] == "ready") // waits until SOLIDWORKS has started, for the Linux test
+        {
+            for (DateTime end = DateTime.UtcNow.AddMinutes(8); DateTime.UtcNow < end; Thread.Sleep(500))
+            {
+                try { if ((bool)Get(Marshal.GetActiveObject("SldWorks.Application"), "StartupProcessCompleted")) { Say("ready"); return 0; } }
+                catch (Exception) { } // not there yet, or busy
+            }
+            return 1;
+        }
         string folder = args[0], part = Path.Combine(folder, "plate.SLDPRT"), assembly = Path.Combine(folder, "plates.SLDASM");
         Directory.CreateDirectory(folder);
         Thread watch = new Thread(Watch);
